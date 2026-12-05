@@ -1,4 +1,5 @@
 import sys,unittest,struct,json
+from unittest.mock import patch
 from pathlib import Path
 sys.dont_write_bytecode=True
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
@@ -31,6 +32,53 @@ class ReaderTests(unittest.TestCase):
 
     def test_float64_with_extended_text_header(self):
         p,a=self.segy('float64.sgy',fmt=6,extended=1);np.testing.assert_array_equal(read_segy(p).values,a)
+
+    def test_feet_coordinates_convert_to_metres(self):
+        p,_=self.segy('feet.sgy');b=bytearray(p.read_bytes())
+        struct.pack_into('>H',b,3254,2);p.write_bytes(b)
+        np.testing.assert_allclose(read_segy(p).x,(100+3.5*np.arange(5))*.3048)
+
+    def test_rejects_unsupported_trace_headers_and_byte_order(self):
+        p,_=self.segy('unsupported-revision2.sgy');b=bytearray(p.read_bytes());b[3500]=2
+        struct.pack_into('>I',b,3506,1);p.write_bytes(b)
+        with self.assertRaisesRegex(ValueError,'additional SEG-Y trace headers'):read_segy(p)
+        struct.pack_into('>I',b,3506,0);struct.pack_into('>I',b,3296,0x04030201);p.write_bytes(b)
+        with self.assertRaisesRegex(ValueError,'byte ordering'):read_segy(p)
+
+    def test_revision2_precision_and_trailer(self):
+        p,a=self.segy('revision2.sgy',fmt=6)
+        b=bytearray(p.read_bytes());b[3500]=2
+        struct.pack_into('>I',b,3296,0x01020304)
+        struct.pack_into('>I',b,3268,121)
+        struct.pack_into('>d',b,3272,1250.125)
+        struct.pack_into('>H',b,3502,1)
+        struct.pack_into('>Q',b,3520,3600)
+        struct.pack_into('>i',b,3528,1)
+        p.write_bytes(b+b' '*3200)
+        g=read_segy(p)
+        self.assertEqual(g.dt,.001250125)
+        np.testing.assert_array_equal(g.values,a)
+
+    def test_segy_rejects_excessive_decoded_size_before_allocation(self):
+        p,_=self.segy('oversized.sgy')
+        with patch('seisplot.io.MAX_SEGY_DECODED_BYTES',100):
+            with self.assertRaisesRegex(ValueError,'decoded data exceeds'):read_segy(p)
+
+    def test_segy_rejects_excessive_trace_count(self):
+        p,_=self.segy('too-many.sgy')
+        with patch('seisplot.io.MAX_SEGY_TRACES',4):
+            with self.assertRaisesRegex(ValueError,'trace limit'):read_segy(p)
+
+    def test_segy_rejects_excessive_samples_per_trace(self):
+        p,_=self.segy('too-many-samples.sgy')
+        with patch('seisplot.io.MAX_SEGY_SAMPLES_PER_TRACE',120):
+            with self.assertRaisesRegex(ValueError,'samples per trace'):read_segy(p)
+
+    def test_vts_rejects_overlong_unterminated_token(self):
+        p=self.out/'overlong.vts'
+        p.write_text('<VTKFile><StructuredGrid WholeExtent="0 0 0 0 0 0"><PointData>'
+                     '<DataArray Name="Vz" format="ascii">'+'1'*5000,encoding='ascii')
+        with self.assertRaisesRegex(ValueError,'overlong'):read_vts(p,'Vz')
 
     def test_conflicting_dt_and_truncation_rejected(self):
         p,_=self.segy('conflict.sgy',trace_dt=2000)

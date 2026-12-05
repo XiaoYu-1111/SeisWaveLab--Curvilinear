@@ -36,6 +36,24 @@ bool material(double vp, double vs, double rho) {
     return std::isfinite(vp) && std::isfinite(vs) && std::isfinite(rho) && vp > 0 && vs > 0 && rho > 0 &&
            vp * vp > 4 * vs * vs / 3 && std::isfinite(rho * vp * vp);
 }
+std::array<double,3> sampleMaterial(const ImportedMaterialGrid& m,double x,double z) {
+    const double fx=std::clamp((x-m.x0)/m.dx,0.0,double(m.nx-1));
+    const double fz=std::clamp((z-m.z0)/m.dz,0.0,double(m.nz-1));
+    const int x0=int(fx),x1=std::min(x0+1,m.nx-1);const double tx=fx-x0;
+    const auto sampleColumn=[&](const std::vector<float>& values,int ix){
+        // Air is a contiguous zero prefix in each trace. Clamp only that prefix
+        // to its first solid sample; do not scan down the trace for every node.
+        const double firstSolid=std::clamp((m.surfaceDepth[ix]-m.z0)/m.dz,0.0,double(m.nz-1));
+        const double qz=std::max(fz,firstSolid);const int k0=int(qz),k1=std::min(k0+1,m.nz-1);const double tz=qz-k0;
+        const auto q=std::size_t(ix)+std::size_t(m.nx)*k0;
+        const auto q1=std::size_t(ix)+std::size_t(m.nx)*k1;
+        return std::array<double,3>{std::lerp(double(values[q]),double(values[q1]),tz),
+                                    std::lerp(double(m.vs[q]),double(m.vs[q1]),tz),
+                                    std::lerp(double(m.density[q]),double(m.density[q1]),tz)};
+    };
+    const auto a=sampleColumn(m.vp,x0),b=sampleColumn(m.vp,x1);
+    return {std::lerp(a[0],b[0],tx),std::lerp(a[1],b[1],tx),std::lerp(a[2],b[2],tx)};
+}
 } // namespace
 struct Simulation::Impl {
     Parameters p,model;
@@ -178,6 +196,18 @@ bool Simulation::initialize(const Parameters &requested, std::string &error, Bac
                 "Invalid 2D spacing, frequency, duration, CFL or source amplitude.");
         require(material(p.vp, p.vs, p.density),
                 "Require positive material values and positive elastic bulk modulus.");
+        require(!p.useImportedMaterial||bool(p.importedMaterial),"SEG-Y material mode is selected, but no imported material grid is loaded.");
+        if(p.useImportedMaterial){
+            const auto&m=*p.importedMaterial;
+            require(m.nx>=2&&m.nz>=2&&std::isfinite(m.x0)&&std::isfinite(m.z0)&&std::isfinite(m.dx)&&std::isfinite(m.dz)&&m.dx>0&&m.dz>0&&
+                    m.vp.size()==std::size_t(m.nx)*m.nz&&m.vs.size()==m.vp.size()&&m.density.size()==m.vp.size()&&m.surfaceDepth.size()==std::size_t(m.nx),
+                    "Imported SEG-Y material grid is incomplete or has invalid dimensions.");
+            const double sourceRight=m.x0+(m.nx-1)*m.dx,sourceBottom=m.z0+(m.nz-1)*m.dz;
+            require(m.x0<=1e-9&&sourceRight+1e-6>=(p.nx-1)*p.spacing&&
+                    sourceBottom+1e-6>=(p.nz-1)*p.spacing,
+                    "Imported SEG-Y material does not cover the requested physical model extent; reduce target dimensions or spacing.");
+            require(!p.layered&&!p.attenuation.enabled,"SEG-Y Vp/Vs/density import currently supports the elastic module; Q-field fitting is a later extension.");
+        }
         require(p.sampleIntervalMs == 0 || (p.sampleIntervalMs >= .01 && p.sampleIntervalMs <= 1000),
                 "Record interval must be 0 (each step) or 0.01..1000 ms.");
         require(p.maxSteps >= 0 && p.maxSteps <= maxTimeSteps && settings.cpuThreads >= 0 &&
@@ -356,7 +386,9 @@ bool Simulation::initialize(const Parameters &requested, std::string &error, Bac
                 g.normals.set(q,{-zx / n, 1 / n});
                 double vp = p.vp, vs = p.vs, rho = p.density;
                 std::size_t materialIndex=0;
-                if (p.layered) {
+                if(p.useImportedMaterial){const auto&m=*p.importedMaterial;const auto sampled=sampleMaterial(m,g.coordinates[q][0],g.coordinates[q][1]);vp=sampled[0];vs=sampled[1];rho=sampled[2];
+                    require(material(vp,vs,rho),"Resampled SEG-Y material is nonphysical at a curvilinear grid node.");
+                } else if (p.layered) {
                     double boundary = 0;
                     const double materialDepth=domain.offsetX?std::clamp(eta,0.,bottom):std::max(0.,eta);
                     for (std::size_t l = 0; l < p.layers.size(); ++l) {

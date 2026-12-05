@@ -10,6 +10,7 @@ DESIGN=OUT/'research_design/loess_scattering_q_20261029'
 EXE=OUT/'bin/Release/seis2d_loess_pilot.exe'
 sys.path.insert(0,str(REPO/'tools/seismic_plotting'))
 from seisplot.io import read_segy
+from experiment_paths import allowed_q_output
 
 def now(): return dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).isoformat(timespec='seconds')
 def write(file,obj):
@@ -27,7 +28,7 @@ def digest(file):
     return h.hexdigest()
 def under_out(root):
     root=root.resolve()
-    if not root.is_relative_to(OUT.resolve()) or root==OUT.resolve():raise ValueError('Output must be a subdirectory of outer out')
+    if not allowed_q_output(root):raise ValueError('Output must be under outer out or a configured Q experiment directory')
     return root
 def config(case_id,terrain,state,shot,h=.5,width=800,depth=200,duration=3,pml=40,uniform=False,qualification=False,cfl=.6):
     local=qualification

@@ -18,7 +18,8 @@ foreach ($directory in @('out', 'out/bin', 'out/bin/Release')) {
 }
 $keep = @('SeisWaveLab_Curvilinear.exe', 'SeisWaveLab_MASW.exe', 'seis2d_experiment.exe',
           'seis2d_q_experiment.exe', 'seis2d_loess_pilot.exe', 'seis3d_curvilinear_demo.exe')
-$cmake = Get-Content -LiteralPath (Join-Path $repositoryRoot 'cmake/Targets.cmake') -Raw
+$cmake = (@('Targets.cmake', 'GuiTargets.cmake', 'ValidationTargets.cmake') |
+    ForEach-Object { Get-Content -LiteralPath (Join-Path $repositoryRoot "cmake/$_") -Raw }) -join "`n"
 $known = @([regex]::Matches($cmake, 'add_executable\(\s*([A-Za-z][A-Za-z0-9_]*)\b') |
     ForEach-Object { $_.Groups[1].Value + '.exe' })
 $known += @('compare_surface_vtk.exe', 'dem3d_capacity.exe', 'masw_forward_check.exe',

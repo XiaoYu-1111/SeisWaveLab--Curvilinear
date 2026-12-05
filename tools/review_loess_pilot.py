@@ -14,6 +14,7 @@ from matplotlib.ticker import ScalarFormatter
 REPO=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(REPO/'tools/seismic_plotting'))
 from seisplot.io import read_segy,read_vts,table,vts_shape
+from experiment_paths import allowed_q_output
 
 CASES=['F_E_L','F_Q25_L','H20_E_L','H20_Q25_L']
 LABELS={'F_E_L':'平地 · 弹性','F_Q25_L':'平地 · GSLS','H20_E_L':'沟谷 · 弹性','H20_Q25_L':'沟谷 · GSLS'}
@@ -311,7 +312,7 @@ class Review:
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--root',type=Path,required=True);p.add_argument('--output',type=Path,required=True);p.add_argument('--dpi',type=int,default=600);p.add_argument('--skip-hashes',action='store_true');p.add_argument('--skip-wavefields',action='store_true');p.add_argument('--style-only',action='store_true',help='Redraw models/wavefields after a completed audited review; keep existing record/diagnostic figures.')
     args=p.parse_args();out=args.output.resolve();allowed=REPO.parent/'out'
-    if not out.is_relative_to(allowed.resolve()):raise ValueError('All generated figures must remain under outer out')
+    if not allowed_q_output(out):raise ValueError('Output must be under outer out or a configured Q experiment directory')
     review=Review(args.root.resolve(),out,args.dpi,not args.skip_hashes)
     if args.style_only:
         review.audit_result=load(out/'integrity_audit.json');old=load(out/'figure_catalog.json')

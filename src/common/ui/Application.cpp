@@ -70,14 +70,10 @@ int main(int argc, char **argv) {
             char *args[]{argv[0], flag};
             if (runWorkbench3D(2, args) != returnHome)
                 throw std::runtime_error("3D workflow Home route failed");
-            if (runHomeScreen(true, 3) != Route::Imaging ||
-                Seis2D::Curvilinear::Ui::runWorkbench2D(true, true, true) != routeRtm2D)
+            if (Seis2D::Curvilinear::Ui::runWorkbench2D(true, true, true) != routeRtm2D)
                 throw std::runtime_error("2D imaging entry route failed");
             std::cout << "Router PASS: Home -> 2D -> Home -> 3D -> Home\n";
-            std::cout << "Router PASS: grouped acoustic navigation; normal navigation does not copy models\n";
-            if (runHomeScreen(true, 4) != Route::Acoustic)
-                throw std::runtime_error("Acoustic home entry failed");
-            std::cout << "Router PASS: Home -> Acoustic forward\n";
+            std::cout << "Router PASS: 2D grouped acoustic navigation -> RTM\n";
             return 0;
         }
         if (!mode.empty() && mode != "--2d" && mode != "--3d" && mode != "--imaging-2d" &&

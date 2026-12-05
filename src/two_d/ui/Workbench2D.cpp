@@ -30,6 +30,7 @@
 #include "Seis2D/CurvilinearSolver2D.hpp"
 #include "Seis2D/ModelPresets2D.hpp"
 #include "Seis2D/ModelIo2D.hpp"
+#include "Seis2D/SegyMaterialImport2D.hpp"
 #include "Seis2D/SurfacePresets.hpp"
 #include "Seis2D/SurfaceSurvey2D.hpp"
 #include "imgui.h"
@@ -45,6 +46,7 @@
 #include <limits>
 #include <iomanip>
 #include <numeric>
+#include <optional>
 #include <string_view>
 #include <unordered_map>
 namespace Seis2D::Curvilinear::Ui {
@@ -98,6 +100,13 @@ void fitAcquisition(Parameters &p) {
     p.receiverCount =
         std::max(1, std::min({p.receiverCount, 1024, 1 + (p.nx - 1 - p.receiverStart) / p.receiverStride}));
 }
+void applyWorkbenchDefaults2D(Parameters &p) {
+    p = Parameters{};
+    SeisWave::Ui::applyInitialModel2D(p);
+    p.externalAbsorption = true;
+    p.autoSurfaceReceivers = true;
+    p.absorber = Absorber::CfsPml;
+}
 struct ElasticDraft2D {Parameters parameters;ComputeSettings3D compute;int backend{};};
 std::array<std::optional<ElasticDraft2D>,2> elasticDrafts2D;
 struct Workbench {
@@ -105,21 +114,34 @@ struct Workbench {
     bool rememberDraft{};
     AsyncSimulation simulation;
     Parameters staged;
+    std::optional<Parameters> internalModelDraft,externalModelDraft;
     ComputeSettings3D settings, activeSettings;
     int selectedBackend{}, category{}, component{}, wavePalette{1}, modelPalette{1}, modelComponent{},
         selectedReceiver{};
     bool running{}, home{}, help{}, fit{true}, grid{true}, sponge{}, lastExternalOverlay{},normalized{true}, showWave{true},
-        showModel{true};
-    float gain{1}, absorberOpacity{SeisWave::Ui::defaultAbsorberOpacity2D};
+        showModel{true}, showSurfaceNormals{};
+    int renderedSurfaceNormals{};
+    bool normalGridPreview{}, previewGridFit{true};
+    int previewGridDensity{1};
+    float normalGridStrength{1.f}, normalGridBendFraction{.10f};
+    int previewGridCells{};
+    double previewMinJacobian{};
+    float gain{10}, absorberOpacity{SeisWave::Ui::defaultAbsorberOpacity2D};
     int renderedAbsorberCells{};
     double displayedWaveRange{};
     std::string error, status;
     std::vector<float> frame;
-    std::array<char, 2048> vts{}, csv{}, segy{}, importPath{}, surfacePath{}, modelPath{};
+    std::array<char, 2048> vts{}, csv{}, segy{}, importPath{}, surfacePath{}, modelPath{}, vpModelPath{}, vsModelPath{}, densityModelPath{};
+    double importedModelDx{5}, importedModelDz{5}, importedModelX0{}, importedModelZ0{};
+    bool importedDensityGcc{true};
+    std::array<double,2> importedVpRange{}, importedSurfaceRange{};
     int activeTerrainPreset{-1};
     SurfaceSamples activeTerrainPresetSource;
     ImRect layerEditRect;
-    int renderStrideX{1}, renderStrideZ{1}, gridDisplayStride{1};
+    int renderStrideX{5}, renderStrideZ{5}, gridDisplayStride{5};
+    int requestedRenderStrideX{5},requestedRenderStrideZ{5};
+    bool autoWaveRenderStride{true};
+    int requestedWaveStrideX{1},requestedWaveStrideZ{1};
     SeisWave::Ui::RecordView recordView;
     SeisWave::ImportedRecords imported;
     bool useImported{};
@@ -128,6 +150,8 @@ struct Workbench {
     std::array<bool, 3> exportComponents{true, false, false};
     bool snapshotFollowDisplay{true}, snapshotMaterial{};
     std::array<bool, 7> snapshotComponents{false, true, false, false, false, false, false};
+    std::array<std::array<double,2>,3> materialRangeCache{};
+    std::array<bool,3> materialRangeReady{};
     std::uint64_t recordGeneration{1}, importedRevision{1};
     ImRect rebuildRect, frequencyRect, sourceKindRect, sourceMomentRect,absorptionRect,computeGroupRect,externalAbsorptionRect,precisionRect;
     std::array<ImRect,2> precisionChoiceRects;
@@ -175,9 +199,7 @@ struct Workbench {
         rememberDraft = remember;
         navigation.current =
             viscoelastic ? SeisWave::Ui::Module2D::Viscoelastic : SeisWave::Ui::Module2D::Elastic;
-        SeisWave::Ui::applyInitialModel2D(staged);
-        staged.externalAbsorption = true;
-        staged.autoSurfaceReceivers=true;
+        applyWorkbenchDefaults2D(staged);
         inventory = Seis3D::Curvilinear::queryCudaDevices3D();
         selectedBackend = Seis3D::Curvilinear::selectCudaDevice3D(inventory).available ? 1 : 0;
         if (remember && elasticDrafts2D[viscoelastic ? 1 : 0]) {
@@ -234,6 +256,7 @@ struct Workbench {
         activeTerrainPreset = terrainPreset;
         activeTerrainPresetSource = terrainPresetSource;
         activeSettings = settings;
+        materialRangeReady.fill(false);
         ++recordGeneration;
         recordView.invalidate();
         useImported = false;
@@ -432,6 +455,7 @@ struct Workbench {
             terrainPreset = oldTerrainPreset;
             return false;
         }
+        internalModelDraft.reset();externalModelDraft.reset();
         terrainPresetSource.clear();
         updateTerrainPreview();
         status = fallback ? l("Model rebuilt at t=0 on CPU (CUDA unavailable here).", "模型已从 t=0 重建；本机 CUDA 不可用，采用 CPU。")
@@ -441,7 +465,76 @@ struct Workbench {
                         " 重新计算的 dt 与保存参考值不同，请核对生效参数面板。" );
         return true;
     }
+    bool importMaterialModel() {
+        if(!staged.useImportedMaterial)internalModelDraft=staged;
+        const auto pathOf=[](const auto& value){return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(value.data())));};
+        auto model=std::make_shared<ImportedMaterialGrid>();
+        SegyMaterialImportOptions options{importedModelDx,importedModelDz,importedModelX0,importedModelZ0,importedDensityGcc};
+        if(!readSegyMaterialGrid(pathOf(vpModelPath),pathOf(vsModelPath),pathOf(densityModelPath),options,*model,error))return false;
+        if(model->surfaceDepth.empty()){error=l("SEG-Y surface mask is empty.","SEG-Y 地表掩膜为空。");return false;}
+        const double datumDepth=model->surfaceDepth.front();model->z0-=datumDepth;
+        for(auto& depth:model->surfaceDepth)depth=static_cast<float>(depth-datumDepth);
+        importedVpRange={std::numeric_limits<double>::infinity(),0};for(float value:model->vp)if(value>0){importedVpRange[0]=std::min(importedVpRange[0],double(value));importedVpRange[1]=std::max(importedVpRange[1],double(value));}
+        const auto surfaceLimits=std::minmax_element(model->surfaceDepth.begin(),model->surfaceDepth.end());
+        importedSurfaceRange={*surfaceLimits.first,*surfaceLimits.second};
+        staged.importedMaterial=std::move(model);staged.useImportedMaterial=true;staged.layered=false;staged.attenuation.enabled=false;
+        staged.nx=staged.importedMaterial->nx;staged.spacing=importedModelDx;
+        const double modelBottom=staged.importedMaterial->z0+(staged.importedMaterial->nz-1)*staged.importedMaterial->dz;
+        if(!(modelBottom>0&&std::isfinite(modelBottom))){error=l("The SEG-Y solid model has no positive depth below its reference surface.","SEG-Y 模型基准地表以下没有有效深度范围。");return false;}
+        staged.nz=static_cast<int>(std::floor(modelBottom/staged.spacing+1e-9))+1;
+        if(staged.nz<8){error=l("The SEG-Y solid model is too shallow for the 2D solver.","SEG-Y 有效模型深度不足以建立二维计算网格。");return false;}
+        for(std::size_t q=0;q<staged.importedMaterial->vp.size();++q)if(staged.importedMaterial->vp[q]>0){staged.vp=staged.importedMaterial->vp[q];staged.vs=staged.importedMaterial->vs[q];staged.density=staged.importedMaterial->density[q];break;}
+        staged.surfaceSamples.clear();
+        for(int x=0;x<staged.importedMaterial->nx;++x)
+            staged.surfaceSamples.push_back({staged.importedMaterial->x0+x*staged.importedMaterial->dx,-staged.importedMaterial->surfaceDepth[x]});
+        staged.importedSurface=true;staged.surfaceDatum=0;
+        fitAcquisition(staged);syncSurfaceReceivers();
+        externalModelDraft=staged;
+        status=l("SEG-Y Vp, Vs and density loaded. The solver will interpolate them onto the active grid.","已载入 SEG-Y 的 Vp、Vs 和密度；求解器会将其插值到计算网格。");
+        return true;
+    }
+    void selectMaterialSource(bool external){
+        if(staged.useImportedMaterial==external)return;
+        if(external){
+            internalModelDraft=staged;
+            if(!externalModelDraft){error=l("Load a SEG-Y model first.","请先载入 SEG-Y 模型。");return;}
+            staged=*externalModelDraft;staged.useImportedMaterial=true;
+            status=l("SEG-Y material model selected; apply to rebuild the simulation.","已选择 SEG-Y 物性模型；应用后重建模拟。");
+        }else{
+            externalModelDraft=staged;
+            if(internalModelDraft){auto importedGrid=staged.importedMaterial;staged=*internalModelDraft;staged.importedMaterial=std::move(importedGrid);}
+            staged.useImportedMaterial=false;
+            status=l("Program-generated model selected; adjust its terrain/layers, then apply.","已切换到程序内生成模型；可调整地形和层状参数后应用。");
+        }
+        fitAcquisition(staged);syncSurfaceReceivers();materialRangeReady.fill(false);fit=true;
+    }
     void modelFiles() {
+        if(parameterGroup(l("Import elastic properties from SEG-Y","从 SEG-Y 导入弹性物性"),ImGuiTreeNodeFlags_DefaultOpen)){
+            if(button("Program-generated model","程序内生成模型",FunctionRole3D::Model))selectMaterialSource(false);
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!externalModelDraft.has_value());
+            if(button("Imported SEG-Y model","外部 SEG-Y 模型",FunctionRole3D::Model))selectMaterialSource(true);
+            ImGui::EndDisabled();
+            ImGui::TextWrapped("%s",staged.useImportedMaterial?l("Active source: SEG-Y material grid.","当前物性来源：SEG-Y 外部模型。"):
+                l("Active source: program-generated homogeneous/layered model.","当前物性来源：程序内均匀/层状模型。"));
+            const auto fileRow=[&](const char* labelText,auto& buffer,const char* browseEn,const char* browseZh){
+                ImGui::TextUnformatted(labelText);ImGui::SetNextItemWidth(-1);ImGui::InputText((std::string("##")+labelText).c_str(),buffer.data(),buffer.size());
+                if(button(browseEn,browseZh,FunctionRole3D::Model,{-1,0}))browse(buffer,false,3);
+            };
+            fileRow(l("Vp SEG-Y","Vp SEG-Y 文件"),vpModelPath,"Choose Vp SEG-Y","选择 Vp SEG-Y");
+            fileRow(l("Vs SEG-Y","Vs SEG-Y 文件"),vsModelPath,"Choose Vs SEG-Y","选择 Vs SEG-Y");
+            fileRow(l("Density SEG-Y","密度 SEG-Y 文件"),densityModelPath,"Choose density SEG-Y","选择密度 SEG-Y");
+            ImGui::SetNextItemWidth(-1);ImGui::InputDouble(l("SEG-Y horizontal spacing (m)###matdx","SEG-Y 水平间距（m）###matdx"),&importedModelDx,.5,5,"%.4f");
+            ImGui::SetNextItemWidth(-1);ImGui::InputDouble(l("SEG-Y vertical spacing (m)###matdz","SEG-Y 垂直间距（m）###matdz"),&importedModelDz,.5,5,"%.4f");
+            ImGui::Checkbox(l("Density values are g/cm³","密度单位为 g/cm³"),&importedDensityGcc);
+            ImGui::TextWrapped("%s",l("The first valid sample on each trace defines the free surface. Zero-valued samples above it are treated as air; material is sampled on the shared SEG-Y physical Z axis so horizontal deep interfaces remain horizontal.","每道首个有效样点定义自由表面；其上方零值样点作为空气掩膜。物性按 SEG-Y 共用的物理 Z 坐标采样，因此深部水平界面仍保持水平。当前尚未导入 Qp/Qs。"));
+            ImGui::TextWrapped("%s",l("Keep the three source files: the current VTS model save does not package imported material grids.","请保留三份源文件：当前 VTS 模型保存尚未打包导入的物性网格。"));
+            if(staged.importedMaterial){const auto&m=*staged.importedMaterial;const auto nodes=std::uint64_t(staged.nx)*std::uint64_t(staged.nz);
+                ImGui::TextWrapped("%s",l("Loaded: %d x %d SEG-Y samples (%.2f x %.2f km); active grid %d x %d (%.2f million nodes). Vp %.0f..%.0f m/s; surface relief %.0f..%.0f m relative to trace 1.","已载入：SEG-Y %d×%d 样点（%.2f×%.2f km）；计算网格 %d×%d（%.2f 百万节点）。Vp %.0f–%.0f m/s；相对第 1 道地表起伏 %.0f–%.0f m。"),
+                    m.nx,m.nz,(m.nx-1)*m.dx/1000.,(m.nz-1)*m.dz/1000.,staged.nx,staged.nz,nodes/1e6,importedVpRange[0],importedVpRange[1],importedSurfaceRange[0],importedSurfaceRange[1]);
+                if(nodes>1000000)ImGui::TextWrapped("%s",l("Large model: CPU propagation and wavefield rendering will be slower. Use CUDA or resample the SEG-Y grid before import when appropriate.","大规模模型：CPU 正演和波场绘制会较慢。条件允许时使用 CUDA，或先对 SEG-Y 网格重采样再导入。"));}
+            if(button("Load Vp / Vs / density", "载入 Vp / Vs / 密度", FunctionRole3D::Model, {-1,0}))importMaterialModel();
+        }
         if (!parameterGroup(l("Model save / restore (.vts)", "模型保存与复现（.vts）"),
                                     ImGuiTreeNodeFlags_DefaultOpen))
             return;
@@ -492,7 +585,8 @@ struct Workbench {
         dialog.lStructSize = sizeof(dialog);
         dialog.lpstrFile = name.data();
         dialog.nMaxFile = static_cast<DWORD>(name.size());
-        dialog.lpstrFilter = format == 2 ? L"SeisWave model (*.vts)\0*.vts\0All files\0*.*\0"
+        dialog.lpstrFilter = format == 3 ? L"SEG-Y model (*.sgy;*.segy)\0*.sgy;*.segy\0All files\0*.*\0"
+                            : format == 2 ? L"SeisWave model (*.vts)\0*.vts\0All files\0*.*\0"
                             : format == 1 ? L"Surface profile (*.csv;*.txt)\0*.csv;*.txt\0All files\0*.*\0"
                                           : L"SEG-Y (*.sgy;*.segy)\0*.sgy;*.segy\0All files\0*.*\0";
         dialog.lpstrDefExt = format == 2 ? L"vts" : format == 1 ? L"csv" : L"sgy";
@@ -935,7 +1029,29 @@ struct Workbench {
                 ImGui::Checkbox(l("Normalized wave colorbar", "归一化波场色标"), &normalized);
                 runtimeOptionRects=SeisWave::Ui::runtimeDisplayOptions();
                 ImGui::Checkbox(l("Actual grid [G]", "真实节点网格 [G]"), &grid);
-                ImGui::TextDisabled("%s %.3g m",l("Grid line spacing (auto):","网格线间隔（自动）："),gridDisplayStride*simulation.parameters().spacing);
+                if (ImGui::Checkbox(l("Free-surface normals", "自由表面法向箭头"), &showSurfaceNormals)) fit = true;
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("%s", l("Outward physical normal used by the traction-free boundary; not ghost-point locations.",
+                                             "箭头指向介质外侧，表示零牵引边界的真实地表法向，并非镜像点位置。"));
+                if (button("Preview normal-aligned grid", "预览近地表法向网格", FunctionRole3D::Display)) {
+                    normalGridPreview = true;
+                    previewGridFit = true;
+                }
+                ImGui::SeparatorText(l("Wavefield drawing sampling","波场绘制采样"));
+                ImGui::Checkbox(l("Automatic sampling by panel size","根据面板尺寸自动采样"),&autoWaveRenderStride);
+                if(!autoWaveRenderStride){
+                    ImGui::SetNextItemWidth(-1);ImGui::InputInt(l("Wave sampling stride X###waveStrideX","波场采样步长 X###waveStrideX"),&requestedWaveStrideX,1,4);
+                    ImGui::SetNextItemWidth(-1);ImGui::InputInt(l("Wave sampling stride Z###waveStrideZ","波场采样步长 Z###waveStrideZ"),&requestedWaveStrideZ,1,4);
+                    requestedWaveStrideX=std::clamp(requestedWaveStrideX,1,256);requestedWaveStrideZ=std::clamp(requestedWaveStrideZ,1,256);
+                }
+                ImGui::TextDisabled("%s",l("Automatic mode adapts to panel resolution; lower manual strides look smoother but draw more cells.","自动模式按面板分辨率采样；手动步长越小越平滑，但绘制单元更多。"));
+                ImGui::SeparatorText(l("Grid line density","网格线密度"));
+                ImGui::SetNextItemWidth(-1);
+                ImGui::InputInt(l("Grid line stride X###gridStrideX","网格线步长 X###gridStrideX"),&requestedRenderStrideX,1,5);
+                ImGui::SetNextItemWidth(-1);
+                ImGui::InputInt(l("Grid line stride Z###gridStrideZ","网格线步长 Z###gridStrideZ"),&requestedRenderStrideZ,1,5);
+                requestedRenderStrideX=std::clamp(requestedRenderStrideX,1,256);
+                requestedRenderStrideZ=std::clamp(requestedRenderStrideZ,1,256);
                 if(ImGui::Checkbox(l("Absorber overlay [B]", "吸收区显示 [B]"), &sponge))fit=true;
                 if(sponge){
                     ImGui::TextUnformatted(l("Boundary tint opacity", "边界着色不透明度"));ImGui::SetNextItemWidth(-1);
@@ -947,7 +1063,7 @@ struct Workbench {
                              Seis3D::Curvilinear::RecordPalettes::wavePaletteNames);
                 ImGui::TextUnformatted(l("Gain", "显示增益"));
                 ImGui::SetNextItemWidth(-1);
-                ImGui::SliderFloat("##2DGain", &gain, .05f, 50, "%.2fx", ImGuiSliderFlags_Logarithmic);
+                ImGui::SliderFloat("##2DGain", &gain, 0.f, 100.f, "%.2fx", ImGuiSliderFlags_AlwaysClamp);
                 ImGui::TextUnformatted(l("Model palette [E]", "模型配色 [E]"));
                 ImGui::SetNextItemWidth(-1);
                 ImGui::Combo("##2DmodelPalette", &modelPalette,
@@ -1064,11 +1180,9 @@ struct Workbench {
             error.clear();
         }
         if (sessionActions.defaults) {
-            staged = Parameters{};
+            applyWorkbenchDefaults2D(staged);
             wavePalette=modelPalette=1;
-            SeisWave::Ui::applyInitialModel2D(staged);
-            staged.externalAbsorption=true;
-            staged.autoSurfaceReceivers=true;syncSurfaceReceivers();
+            syncSurfaceReceivers();
             if (rememberDraft)
                 staged.attenuation.enabled = navigation.current == SeisWave::Ui::Module2D::Viscoelastic;
             terrainPreset = -1;
@@ -1243,9 +1357,12 @@ struct Workbench {
         const auto &p = simulation.parameters();
         const auto &g = simulation.grid();
         const auto &material = modelComponent == 0 ? g.vp : modelComponent == 1 ? g.vs : g.density;
-        double minMaterial=std::numeric_limits<double>::infinity(),maxMaterial=-minMaterial;
-        for(int k=0;k<p.nz;++k){const auto row=material.begin()+g.modelIndex(0,k);const auto mm=std::minmax_element(row,row+p.nx);
-            minMaterial=std::min(minMaterial,*mm.first);maxMaterial=std::max(maxMaterial,*mm.second);}
+        if(!materialRangeReady[modelComponent]){
+            double lo=std::numeric_limits<double>::infinity(),hi=-lo;
+            for(int k=0;k<p.nz;++k){const auto row=material.begin()+g.modelIndex(0,k);const auto mm=std::minmax_element(row,row+p.nx);lo=std::min(lo,*mm.first);hi=std::max(hi,*mm.second);}
+            materialRangeCache[modelComponent]={lo,hi};materialRangeReady[modelComponent]=true;
+        }
+        const auto [minMaterial,maxMaterial]=materialRangeCache[modelComponent];
         const auto domain=Detail::domainLayout(p);
         const auto frameIndex=[&](int i,int k){return std::size_t(k)*domain.nx+(i+domain.offsetX);};
         const bool externalOverlay=p.absorbing&&p.externalAbsorption&&sponge;
@@ -1254,12 +1371,13 @@ struct Workbench {
         double peak = 1e-30;
         for(int k=0;k<p.nz;++k)for(int i=0;i<p.nx;++i)
             peak=std::max(peak,std::abs(double(frame[frameIndex(i,k)])));
-        const double range = peak / gain;
-        displayedWaveRange=range;
+        const double range = gain > 0.f ? peak / gain : peak;
+        displayedWaveRange = gain > 0.f ? range : 0.;
         renderedAbsorberCells=0;
+        renderedSurfaceNormals=0;
         std::vector<SeisWave::Ui::ScalarLegend> legends;
         char legendTitle[192];
-        if (showWave) {
+        if (showWave && gain > 0.f) {
             const char* name=component==0?"Vz":component==1?"Vx":component==2?"|V|":"p";
             const char* unit=component==3?"Pa":"m/s";
             if(normalized)std::snprintf(legendTitle,sizeof(legendTitle),"%s | 1 = %.3g %s",name,range,unit);
@@ -1267,6 +1385,8 @@ struct Workbench {
             legends.push_back({legendTitle,component==2?0.:(normalized?-1.:-range),normalized?1.:range,
                 [this](double t){return paletteColor(t,wavePalette);}});
         }
+        if (showWave && gain == 0.f)
+            ImGui::TextDisabled("%s", l("Wavefield muted (gain 0)", "波场显示已静音（增益为 0）"));
         if(showModel){
             std::snprintf(legendTitle,sizeof(legendTitle),"%s (%s)",modelComponent==0?"Vp":modelComponent==1?"Vs":"Density",modelComponent==2?"kg/m3":"m/s");
             legends.push_back({legendTitle,minMaterial,maxMaterial,[this](double t){return paletteColor(t,modelPalette);}});
@@ -1292,12 +1412,15 @@ struct Workbench {
             // Fitting both bounds lets Equal expand the shorter axis, keeping the
             // complete model in view without distorting physical aspect ratios.
             const double xmax = (p.nx - 1) * p.spacing, zmax = (p.nz - 1) * p.spacing;
-            const double fitLeft=externalOverlay?-domain.widthX*p.spacing:0,
-                         fitRight=externalOverlay?xmax+domain.widthX*p.spacing:xmax,
+            const double normalLength = .07 * std::min(xmax, zmax);
+            const double normalMargin = showSurfaceNormals ? normalLength : 0.;
+            const double fitLeft=(externalOverlay?-domain.widthX*p.spacing:0)-normalMargin,
+                         fitRight=(externalOverlay?xmax+domain.widthX*p.spacing:xmax)+normalMargin,
                          fitBottom=externalOverlay?zmax+domain.widthZ*p.spacing:zmax;
             double zmin = 0;
             for (int i = externalOverlay?-domain.offsetX:0; i < p.nx+(externalOverlay?domain.offsetX:0); ++i)
                 zmin = std::min(zmin, g.coordinates[g.modelIndex(i,0)][1]);
+            zmin -= normalMargin;
             if (plotHeight < ImGui::GetFontSize() * 10) {
                 ImPlot::SetupAxisTicks(ImAxis_X1, 0, xmax, 3);
                 ImPlot::SetupAxisTicks(ImAxis_Y1, 0, zmax, 2);
@@ -1317,20 +1440,22 @@ struct Workbench {
                 const auto x = g.coordinates[g.modelIndex(i,k)];
                 return ImPlot::PlotToPixels(x[0], x[1]);
             };
-            const auto plotSize = ImPlot::GetPlotSize();
-            renderStrideX =
-                std::max(1, static_cast<int>(std::ceil((p.nx - 1) / std::max(64.f, plotSize.x / 2))));
-            renderStrideZ =
-                std::max(1, static_cast<int>(std::ceil((p.nz - 1) / std::max(64.f, plotSize.y / 2))));
+            const auto plotSize=ImPlot::GetPlotSize();
+            const int visibleNodesX=std::clamp(static_cast<int>(std::ceil((limits.X.Max-limits.X.Min)/p.spacing)),1,p.nx-1);
+            const int visibleNodesZ=std::clamp(static_cast<int>(std::ceil((limits.Y.Max-limits.Y.Min)/p.spacing)),1,p.nz-1);
+            renderStrideX=autoWaveRenderStride?std::max(1,static_cast<int>(std::ceil(visibleNodesX/std::max(64.f,plotSize.x/2)))):std::min(requestedWaveStrideX,p.nx-1);
+            renderStrideZ=autoWaveRenderStride?std::max(1,static_cast<int>(std::ceil(visibleNodesZ/std::max(64.f,plotSize.y/2)))):std::min(requestedWaveStrideZ,p.nz-1);
             const auto renderCell=[&](int i,int k,int i1,int k1,bool absorberCell){
                 const ImVec2 points[4]{toPixel(i,k),toPixel(i1,k),toPixel(i1,k1),toPixel(i,k1)};
                 ImU32 colors[4];
                 const int xx[]{i,i1,i1,i},zz[]{k,k,k1,k1};
                 for(int v=0;v<4;++v){
                     const auto q=g.modelIndex(xx[v],zz[v]);
-                    const double model=maxMaterial>minMaterial?(material[q]-minMaterial)/(maxMaterial-minMaterial):.45;
+                    const double model=maxMaterial>minMaterial?std::clamp((material[q]-minMaterial)/(maxMaterial-minMaterial),0.0,1.0):.45;
                     auto base=showModel?ImGui::ColorConvertU32ToFloat4(paletteColor(model,modelPalette)):palette3D().background;
-                    const double norm=std::clamp(frame[frameIndex(xx[v],zz[v])]/range,component==2?0.:-1.,1.);
+                    const double norm = gain > 0.f
+                        ? std::clamp(frame[frameIndex(xx[v],zz[v])] / range, component==2 ? 0. : -1., 1.)
+                        : 0.;
                     if(showWave){
                         const auto wave=ImGui::ColorConvertU32ToFloat4(paletteColor(component==2?norm:.5+.5*norm,wavePalette));
                         const float alpha=showModel?static_cast<float>(std::min(1.,std::abs(norm)*4)):.95f;
@@ -1362,22 +1487,48 @@ struct Workbench {
             }
             for(int k=0;k<p.nz-1;k+=renderStrideZ)for(int i=0;i<p.nx-1;i+=renderStrideX)
                 renderCell(i,k,std::min(p.nx-1,i+renderStrideX),std::min(p.nz-1,k+renderStrideZ),false);
-            const auto o=ImPlot::PlotToPixels(0,0),px=ImPlot::PlotToPixels(p.spacing,0),pz=ImPlot::PlotToPixels(0,p.spacing);
-            gridDisplayStride=SeisWave::Ui::displayGridStride2D(p.nx,p.nz,p.spacing,std::min(std::abs(px.x-o.x),std::abs(pz.y-o.y)));
+            const int gridStrideX=std::min(requestedRenderStrideX,p.nx-1),gridStrideZ=std::min(requestedRenderStrideZ,p.nz-1);
+            gridDisplayStride=std::max(gridStrideX,gridStrideZ);
             if (grid) {
-                for (int k = 0;; k = std::min(p.nz - 1, k + gridDisplayStride)) {
-                    for (int i = 0; i < p.nx - 1; i += gridDisplayStride)
-                        draw->AddLine(toPixel(i, k), toPixel(std::min(p.nx - 1, i + gridDisplayStride), k),
+                for (int k = 0;; k = std::min(p.nz - 1, k + gridStrideZ)) {
+                    for (int i = 0; i < p.nx - 1; i += gridStrideX)
+                        draw->AddLine(toPixel(i, k), toPixel(std::min(p.nx - 1, i + gridStrideX), k),
                                       color3D(palette3D().text, .25f));
                     if (k == p.nz - 1)
                         break;
                 }
-                for (int i = 0;; i = std::min(p.nx - 1, i + gridDisplayStride)) {
-                    for (int k = 0; k < p.nz - 1; k += gridDisplayStride)
-                        draw->AddLine(toPixel(i, k), toPixel(i, std::min(p.nz - 1, k + gridDisplayStride)),
+                for (int i = 0;; i = std::min(p.nx - 1, i + gridStrideX)) {
+                    for (int k = 0; k < p.nz - 1; k += gridStrideZ)
+                        draw->AddLine(toPixel(i, k), toPixel(i, std::min(p.nz - 1, k + gridStrideZ)),
                                       color3D(palette3D().text, .25f));
                     if (i == p.nx - 1)
                         break;
+                }
+            }
+            if (showSurfaceNormals) {
+                // Grid normals point into the model (positive depth); draw the
+                // opposite orientation so arrows point outward into the air.
+                const int count = std::min(12, std::max(1, (p.nx - 1) / 8));
+                for (int n = 1; n <= count; ++n) {
+                    const int i = n * (p.nx - 1) / (count + 1);
+                    const auto q = g.modelIndex(i, 0);
+                    const auto position = g.coordinates[q], normal = g.normals[q];
+                    const auto start = ImPlot::PlotToPixels(position[0], position[1]);
+                    const auto tip = ImPlot::PlotToPixels(position[0] - normalLength * normal[0],
+                                                          position[1] - normalLength * normal[1]);
+                    const float dx = tip.x - start.x, dy = tip.y - start.y;
+                    const float length = std::hypot(dx, dy);
+                    if (length < 1.f || !std::isfinite(length)) continue;
+                    const float ux = dx / length, uy = dy / length;
+                    const float head = std::min(9.f, length * .38f), wing = head * .5f;
+                    const ImVec2 left{tip.x - head * ux - wing * uy, tip.y - head * uy + wing * ux};
+                    const ImVec2 right{tip.x - head * ux + wing * uy, tip.y - head * uy - wing * ux};
+                    const ImU32 outline = IM_COL32(20, 28, 35, 255), ink = IM_COL32(80, 245, 235, 255);
+                    draw->AddLine(start, tip, outline, 4.f);
+                    draw->AddLine(start, tip, ink, 2.f);
+                    draw->AddTriangleFilled(tip, left, right, outline);
+                    draw->AddTriangle(tip, left, right, ink, 1.4f);
+                    ++renderedSurfaceNormals;
                 }
             }
             for (const auto &r : simulation.receivers())
@@ -1392,6 +1543,122 @@ struct Workbench {
             ImGui::Text("%s %d x %d", l("View stride (solver unchanged)", "显示抽样（计算网格不变）"),
                         renderStrideX, renderStrideZ);
         SeisWave::Ui::drawScalarLegendStrip("##2DFieldLegends",legends);
+        ImGui::End();
+    }
+    // Visual-only candidate mapping: keep the active solver grid untouched.
+    void previewNormalGrid() {
+        if (!normalGridPreview) return;
+        ImGui::SetNextWindowSize({1000, 720}, ImGuiCond_FirstUseEver);
+        if (!ImGui::Begin(label("Normal-aligned grid preview", "近地表法向网格预览").c_str(), &normalGridPreview)) {
+            ImGui::End();
+            return;
+        }
+        ImGui::TextWrapped("%s", l("Preview only. Uses the applied terrain; the solver and exported model remain unchanged.",
+                                   "仅预览候选网格，使用当前已应用地表；不参与计算，也不改变导出模型。"));
+        ImGui::SetNextItemWidth(210);
+        if (ImGui::SliderFloat(l("Normal alignment", "地表法向贴合程度"), &normalGridStrength, 0.f, 1.f, "%.2f")) previewGridFit = true;
+        ImGui::SetNextItemWidth(210);
+        if (ImGui::SliderFloat(l("Bend depth / flatten depth", "转向深度 / 展平深度"), &normalGridBendFraction, .02f, .30f, "%.2f")) previewGridFit = true;
+        const char *densityChoices[]{l("Normal", "普通"), l("Dense", "较密"), l("Very dense", "更密")};
+        ImGui::SetNextItemWidth(150);
+        if (ImGui::Combo(l("Preview density", "预览网格密度"), &previewGridDensity, densityChoices, 3)) previewGridFit = true;
+        ImGui::SameLine();
+        if (ImGui::Button(l("Fit grid", "适配网格"))) previewGridFit = true;
+        ImGui::TextWrapped("%s", l("At 1, surface grid lines follow the local normal; at 0, the current vertical mapping is shown.",
+                                   "贴合程度为 1 时地表网格线沿局部法向；0 时为当前竖直映射。较小转向深度使网格提前转弯。"));
+        const auto &p = simulation.parameters();
+        const auto &g = simulation.grid();
+        const int columnLimits[]{65, 121, 201}, rowLimits[]{45, 81, 129};
+        const int density = std::clamp(previewGridDensity, 0, 2);
+        const int nx = std::min(p.nx, columnLimits[density]), nz = std::min(p.nz, rowLimits[density]);
+        std::vector<double> xx(static_cast<std::size_t>(nx) * nz), zz(xx.size()), xi(nx), eta(nz);
+        const double requestedBendDepth = normalGridBendFraction * g.flattenDepth;
+        double bendDepth = requestedBendDepth;
+        bool finite = true;
+        int reductions = 0;
+        // The initial tangent is unchanged, while lateral drift saturates early.
+        // Back off the bend depth if the sampled quadrilaterals fold or approach collapse.
+        for (int attempt = 0; attempt < 9; ++attempt) {
+            finite = true;
+            for (int a = 0; a < nx; ++a) {
+                const int i = a * (p.nx - 1) / (nx - 1);
+                const auto q = g.modelIndex(i, 0);
+                const auto pos = g.coordinates[q], normal = g.normals[q];
+                xi[a] = pos[0];
+                const double slope = -normal[0] / normal[1];
+                for (int b = 0; b < nz; ++b) {
+                    const int k = b * (p.nz - 1) / (nz - 1);
+                    const double depth = k * p.spacing, t = std::clamp(depth / g.flattenDepth, 0., 1.);
+                    const double fade = 1 - std::pow(t, 5) * (126 + t * (-420 + t * (540 + t * (-315 + 70 * t))));
+                    const double lateral = bendDepth * (-std::expm1(-depth / bendDepth)) * fade;
+                    const auto index = static_cast<std::size_t>(b) * nx + a;
+                    eta[b] = depth;
+                    xx[index] = pos[0] - normalGridStrength * slope * lateral;
+                    zz[index] = depth + pos[1] * fade;
+                    finite = finite && std::isfinite(xx[index]) && std::isfinite(zz[index]);
+                }
+            }
+            previewGridCells = 0;
+            previewMinJacobian = std::numeric_limits<double>::infinity();
+            if (finite) for (int b = 0; b < nz - 1; ++b) for (int a = 0; a < nx - 1; ++a) {
+                const auto i = static_cast<std::size_t>(b) * nx + a;
+                const double cellScale = (xi[a + 1] - xi[a]) * (eta[b + 1] - eta[b]);
+                const auto cross = [&](std::size_t origin, std::size_t u, std::size_t v) {
+                    return ((xx[u] - xx[origin]) * (zz[v] - zz[origin]) -
+                            (zz[u] - zz[origin]) * (xx[v] - xx[origin])) / cellScale;
+                };
+                previewMinJacobian = std::min({previewMinJacobian, cross(i, i + 1, i + nx),
+                                                cross(i + 1, i + nx + 1, i),
+                                                cross(i + nx, i, i + nx + 1),
+                                                cross(i + nx + 1, i + nx, i + 1)});
+                ++previewGridCells;
+            }
+            if (!finite || previewMinJacobian > .1 || normalGridStrength == 0.f || attempt == 8) break;
+            bendDepth *= .5;
+            ++reductions;
+        }
+        ImGui::Text(l("Effective bend depth: %.2f m%s", "实际转向深度：%.2f m%s"), bendDepth,
+                    reductions ? l(" (shortened automatically)", "（已自动缩短）") : "");
+        if (bendDepth < p.spacing)
+            ImGui::TextColored({1.f, .7f, .25f, 1.f}, "%s", l("Bend depth is smaller than one solver grid step.",
+                                                                "转向深度小于一个计算网格间距，地表附近可能分辨不足。"));
+        ImGui::SameLine();
+        if (!finite || previewMinJacobian <= 0.)
+            ImGui::TextColored({1.f, .35f, .25f, 1.f}, "%s", l("Potential folded cells in sampled preview. Do not use for simulation.",
+                                                                  "预览采样发现可能的网格折叠，不能用于计算。"));
+        else if (previewMinJacobian <= .1)
+            ImGui::TextColored({1.f, .7f, .25f, 1.f}, l("Sampled cells are near collapse: %.3g", "采样单元接近退化：%.3g"), previewMinJacobian);
+        else
+            ImGui::Text("%s %.3g", l("Sampled minimum cell orientation:", "采样单元最小方向指标："), previewMinJacobian);
+        ImGui::TextDisabled(l("Preview: %d x %d sampled nodes | Wheel: zoom | Right drag: box zoom | Left drag: pan",
+                              "预览：%d × %d 个抽样节点 | 滚轮缩放 | 右键框选放大 | 左键平移"), nx, nz);
+        ImGui::TextDisabled("%s", l("Sampled check only; positive values do not prove full-grid validity.",
+                                    "仅检查抽样单元；指标为正不代表完整网格已通过验证。"));
+        const auto background = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
+        const bool light = .2126f * background.x + .7152f * background.y + .0722f * background.z > .5f;
+        const ImVec4 surfaceColor = light ? ImVec4{.02f, .38f, .36f, 1.f} : ImVec4{.12f, .9f, .85f, 1.f};
+        const ImVec4 rowColor = light ? ImVec4{.08f, .34f, .58f, .82f} : ImVec4{.36f, .68f, .9f, .85f};
+        const ImVec4 columnColor = light ? ImVec4{.67f, .29f, .08f, .8f} : ImVec4{1.f, .65f, .35f, .85f};
+        ImGui::TextColored(surfaceColor, "%s", l("Surface", "地表"));
+        ImGui::SameLine(); ImGui::TextColored(rowColor, "%s", l("Depth lines", "水平向网格线"));
+        ImGui::SameLine(); ImGui::TextColored(columnColor, "%s", l("Normal-aligned lines", "纵向网格线"));
+        if (finite && previewGridFit) ImPlot::SetNextAxesToFit();
+        if (finite && ImPlot::BeginPlot("##normalGridPreview", {-1, -1}, ImPlotFlags_NoLegend | ImPlotFlags_Equal)) {
+            previewGridFit = false;
+            ImPlot::SetupAxes("X (m)", l("Depth (m)", "深度 (m)"), 0, ImPlotAxisFlags_Invert);
+            std::vector<double> xline(std::max(nx, nz)), zline(xline.size());
+            for (int b = 0; b < nz; ++b) {
+                for (int a = 0; a < nx; ++a) { const auto i = static_cast<std::size_t>(b) * nx + a; xline[a] = xx[i]; zline[a] = zz[i]; }
+                ImPlot::SetNextLineStyle(b == 0 ? surfaceColor : rowColor, b == 0 ? 2.5f : 1.f);
+                ImGui::PushID(b); ImPlot::PlotLine("##row", xline.data(), zline.data(), nx); ImGui::PopID();
+            }
+            for (int a = 0; a < nx; ++a) {
+                for (int b = 0; b < nz; ++b) { const auto i = static_cast<std::size_t>(b) * nx + a; xline[b] = xx[i]; zline[b] = zz[i]; }
+                ImPlot::SetNextLineStyle(columnColor, 1.f);
+                ImGui::PushID(a); ImPlot::PlotLine("##column", xline.data(), zline.data(), nz); ImGui::PopID();
+            }
+            ImPlot::EndPlot();
+        }
         ImGui::End();
     }
     void records() {
@@ -1527,6 +1794,18 @@ int validateCfsPmlWorkflow2D(){
     if(!runtime.open("2D CFS-PML workflow",true,error))throw std::runtime_error(error);
     glfwSetWindowSize(runtime.window(),2560,1494);setLanguage3D(1);applyTheme3D(11);SeisWave::Ui::setParameterDisplayMode(2,0);
     Workbench app;
+    if (app.staged.absorber != Absorber::CfsPml || !app.staged.externalAbsorption)
+        throw std::runtime_error("Elastic workbench does not default to external CFS-PML");
+    {
+        Workbench viscoelastic(true);
+        if (viscoelastic.staged.absorber != Absorber::CfsPml || !viscoelastic.staged.externalAbsorption)
+            throw std::runtime_error("Viscoelastic workbench does not default to external CFS-PML");
+        Parameters restored;
+        restored.absorber = Absorber::Sponge;
+        applyWorkbenchDefaults2D(restored);
+        if (restored.absorber != Absorber::CfsPml || !restored.externalAbsorption)
+            throw std::runtime_error("Restoring workbench defaults did not select external CFS-PML");
+    }
     {
         const auto saved=app.staged;
         const bool clock=SeisWave::Ui::systemClockVisible(),fps=SeisWave::Ui::frameRateVisible();
@@ -1558,6 +1837,7 @@ int validateCfsPmlWorkflow2D(){
         glfwSetWindowSize(runtime.window(),2560,1494);
     }
     app.staged.nx=96;app.staged.nz=80;app.staged.sourceZ=16;app.staged.receiverCount=20;app.staged.receiverTargetCount=20;app.staged.relief=2;app.staged.duration=.08;app.staged.maxSteps=0;
+    app.staged.absorber=Absorber::Sponge; // Exercise an explicit legacy-to-PML selection.
     if(!app.apply())throw std::runtime_error(app.error);
     app.category=2;++app.groupEpoch;app.groupsExpanded=true;
     const auto draw=[&]{runtime.begin();app.toolbar();app.controls();app.activeParameters();app.wavefield();app.records();runtime.present();};
@@ -1843,10 +2123,23 @@ int runWorkbench2D(bool smoke, bool homeTest, bool imagingRouteTest, bool viscoe
         std::filesystem::create_directories(SeisWave::Ui::outputRoot() / "screenshots/two-d");
     std::filesystem::create_directories(SeisWave::Ui::outputRoot() / "validation/two-d");
     Workbench app(viscoelastic,!smoke);
+    if (smoke && app.gain != 10.f)
+        throw std::runtime_error("Incorrect default 2D wavefield gain");
+    if (smoke && (app.staged.absorber != Absorber::CfsPml || !app.staged.externalAbsorption))
+        throw std::runtime_error("Incorrect default 2D absorption");
+    if (smoke) {
+        Parameters restored;
+        restored.absorber = Absorber::Sponge;
+        applyWorkbenchDefaults2D(restored);
+        if (restored.absorber != Absorber::CfsPml || !restored.externalAbsorption)
+            throw std::runtime_error("Incorrect restored 2D absorption defaults");
+    }
     if (smoke && !homeTest) {
         const auto savedDrafts = elasticDrafts2D;
         for (bool q : {false, true}) {
             Workbench isolated(q, true);
+            if (isolated.staged.absorber != Absorber::CfsPml || !isolated.staged.externalAbsorption)
+                throw std::runtime_error("Incorrect elastic/viscoelastic absorption defaults");
             isolated.staged.frequency = q ? 25 : 20;
         }
         for (bool q : {false, true}) {
@@ -1878,7 +2171,7 @@ int runWorkbench2D(bool smoke, bool homeTest, bool imagingRouteTest, bool viscoe
     if (!app.apply()) {
         if(smoke){std::cerr<<app.error<<'\n';return 2;}
         const auto pending=app.staged;const auto settings=app.settings;const int backend=app.selectedBackend;const auto reason=app.error;
-        app.staged=Parameters{};app.staged.externalAbsorption=true;app.staged.attenuation.enabled=viscoelastic;app.settings={};app.selectedBackend=0;
+        app.staged=Parameters{};app.staged.externalAbsorption=true;app.staged.absorber=Absorber::CfsPml;app.staged.attenuation.enabled=viscoelastic;app.settings={};app.selectedBackend=0;
         if(!app.apply()){std::cerr<<app.error<<'\n';return 2;}
         app.staged=pending;app.settings=settings;app.selectedBackend=backend;
         app.error=std::string(l("Copied model could not be initialized; edit the pending inputs: ","复制模型无法初始化，请修改待应用参数："))+reason;
@@ -2199,12 +2492,66 @@ int runWorkbench2D(bool smoke, bool homeTest, bool imagingRouteTest, bool viscoe
         app.activeParameters();
         if (app.dirty())
             app.running = false;
+        if (smoke && !homeTest && frame == 1) app.gain = 0.f;
+        if (smoke && !homeTest && frame == 2) app.gain = 100.f;
+        if (smoke && !homeTest && frame == 3) { app.showSurfaceNormals = true; app.fit = true; }
+        if (smoke && !homeTest && frame == 9) { app.showSurfaceNormals = false; app.fit = true; }
         app.wavefield();
+        if (smoke && !homeTest && frame == 1 && app.displayedWaveRange != 0.)
+            throw std::runtime_error("Zero wavefield gain did not mute the display");
+        if (smoke && !homeTest && frame == 2) {
+            if (!std::isfinite(app.displayedWaveRange) || app.displayedWaveRange <= 0.)
+                throw std::runtime_error("Maximum wavefield gain produced an invalid display range");
+            app.gain = 10.f;
+        }
         app.records();
+        if (smoke && !homeTest && frame == 11) app.normalGridPreview = true;
+        if (smoke && !homeTest && frame == 12) { app.previewGridDensity = 2; app.previewGridFit = true; applyTheme3D(11); }
+        if (smoke && !homeTest && frame == 15) applyTheme3D(9);
+        if (smoke && !homeTest && frame == 14) { app.previewGridDensity = 0; app.previewGridFit = true; }
+        if (smoke && !homeTest && frame == 16) { app.previewGridDensity = 1; app.previewGridFit = true; }
+        if (smoke && !homeTest && frame == 18) app.normalGridPreview = false;
+        app.previewNormalGrid();
+        if (smoke && !homeTest && (frame == 12 || frame == 14 || frame == 16)) {
+            const int limitsX[]{65, 121, 201}, limitsZ[]{45, 81, 129};
+            const auto &p = app.simulation.parameters();
+            const int expected = (std::min(p.nx, limitsX[app.previewGridDensity]) - 1) *
+                                 (std::min(p.nz, limitsZ[app.previewGridDensity]) - 1);
+            if (app.previewGridCells != expected)
+                throw std::runtime_error("Candidate grid preview density did not update");
+        }
         app.floatingControls();
         if(app.dirty())app.running=false;
         app.shortcuts();
         runtime.present();
+        if (smoke && !homeTest && frame == 8) {
+            if (app.renderedSurfaceNormals == 0 || app.simulation.step() != stepBefore || !app.domainVisible)
+                throw std::runtime_error("Surface normal overlay failed or changed the simulation");
+            const auto folder = SeisWave::Ui::outputRoot() / "validation/surface-normals-2d";
+            std::filesystem::create_directories(folder);
+            int width{}, height{}; glfwGetFramebufferSize(runtime.window(), &width, &height);
+            if (!SeisWave::Ui::capture(folder / "elastic.ppm", width, height) || glGetError() != GL_NO_ERROR)
+                throw std::runtime_error("Surface normal overlay capture failed");
+        }
+        if (smoke && !homeTest && frame == 9 && app.renderedSurfaceNormals != 0)
+            throw std::runtime_error("Surface normal overlay failed to turn off");
+        if (smoke && !homeTest && frame == 13) {
+            const auto folder = SeisWave::Ui::outputRoot() / "validation/normal-grid-preview-2d";
+            std::filesystem::create_directories(folder);
+            int width{}, height{}; glfwGetFramebufferSize(runtime.window(), &width, &height);
+            if (!SeisWave::Ui::capture(folder / "preview-light.ppm", width, height) || glGetError() != GL_NO_ERROR)
+                throw std::runtime_error("Light-theme candidate grid preview capture failed");
+        }
+        if (smoke && !homeTest && frame == 16) {
+            if (!app.normalGridPreview || app.previewGridCells == 0 || !(app.previewMinJacobian > 0.) ||
+                app.simulation.step() != stepBefore)
+                throw std::runtime_error("Candidate grid preview failed or changed the simulation");
+            const auto folder = SeisWave::Ui::outputRoot() / "validation/normal-grid-preview-2d";
+            std::filesystem::create_directories(folder);
+            int width{}, height{}; glfwGetFramebufferSize(runtime.window(), &width, &height);
+            if (!SeisWave::Ui::capture(folder / "preview.ppm", width, height) || glGetError() != GL_NO_ERROR)
+                throw std::runtime_error("Candidate grid preview capture failed");
+        }
         if(homeTest&&imagingRouteTest&&(frame==3||frame==5)){
             int w,h;glfwGetFramebufferSize(runtime.window(),&w,&h);
             SeisWave::Ui::capture(SeisWave::Ui::outputRoot()/(frame==3?"screenshots/module-ui/elastic-menu.ppm":"screenshots/module-ui/acoustic-submenu.ppm"),w,h);

@@ -21,6 +21,7 @@ import matplotlib.pyplot as plt
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT.parent / 'out'
+from experiment_paths import allowed_q_output, provenance_path
 
 
 def save(fig, directory, name):
@@ -49,8 +50,8 @@ def main():
     parser.add_argument('--output', type=Path, default=OUT / 'research/qp-qs-2d')
     args = parser.parse_args()
     folder = args.output.resolve()
-    if not folder.is_relative_to(OUT.resolve()):
-        parser.error('All generated products must remain under the outer out directory.')
+    if not allowed_q_output(folder):
+        parser.error('Generated products must remain under outer out or a configured Q experiment directory.')
     folder.mkdir(parents=True, exist_ok=True)
     validation = OUT / 'validation/viscoelastic'
     executable = OUT / 'bin/Release/seis2d_q_experiment.exe'
@@ -145,7 +146,7 @@ def main():
                 'units': {'record_integral': 'm2/s; a velocity-squared proxy, not total mechanical energy'}, 'hashes': {}}
     manifest['producer']=json.loads((folder/'producer.json').read_text(encoding='utf-8')) if (folder/'producer.json').is_file() else {'status':'original executable producer hash was not recorded'}
     for path in [executable, OUT / 'bin/Release/seis2d_viscoelastic_validation.exe', Path(__file__).resolve(), ROOT / 'include/SeisCommon/Gsls.hpp', ROOT / 'src/two_d/ViscoelasticValidation2D.cpp', ROOT / 'src/common/Gsls.cpp', ROOT / 'src/two_d/PointKernels2D.hpp', ROOT / 'src/two_d/CurvilinearSolver2D.cpp', ROOT / 'src/two_d/CudaEngine2D.cu'] + list(folder.glob('*/model.vts')) + list(folder.glob('*/records.csv')):
-        manifest['hashes'][str(path.relative_to(ROOT.parent))] = hashlib.sha256(path.read_bytes()).hexdigest()
+        manifest['hashes'][provenance_path(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
     (folder / 'manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
     shutil.copy2(ROOT/'docs/二维黏弹性Q值.md',folder/'METHOD.md')
     (folder/'references').mkdir(exist_ok=True)

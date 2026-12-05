@@ -1,5 +1,5 @@
 from pathlib import Path
-import csv,json,math,warnings
+import csv,json,math,os,warnings
 import numpy as np
 from scipy.ndimage import uniform_filter1d
 from matplotlib import pyplot as plt, font_manager
@@ -11,16 +11,73 @@ REPO=Path(__file__).resolve().parents[3]
 WORKSPACE=REPO.parent
 PALETTE=['#c00000','#ed7d31','#744c91','#333333','#aa7942','#777777']
 
-def resolve(path,base=WORKSPACE):
-    p=Path(path).expanduser();return p.resolve() if p.is_absolute() else (Path(base)/p).resolve()
+JINGBIAN_FOLDERS = frozenset({"jingbian_15Hz_2m", "jingbian_15Hz_2m_analysis",
+                               "jingbian_30Hz_2m", "jingbian_30Hz_2m_analysis"})
+
+def jingbian_data_root():
+    """Use a local configuration or environment override without embedding a machine path in the repo."""
+    value = os.environ.get("SEISWAVE_JINGBIAN_ROOT")
+    config = WORKSPACE / "out" / "jingbian_data_location.json"
+    if not value and config.is_file():
+        value = json.loads(config.read_text(encoding="utf-8-sig"))["jingbian_root"]
+    if not value:
+        return None
+    root = Path(value).expanduser()
+    if not root.is_absolute() or not root.is_dir():
+        raise ValueError(f"Configured Jingbian data root must be an existing absolute directory: {root}")
+    return root.resolve()
+
+def experiment_data_root(key, env):
+    value = os.environ.get(env)
+    config = WORKSPACE / "out" / "jingbian_data_location.json"
+    if not value and config.is_file():
+        value = json.loads(config.read_text(encoding="utf-8-sig")).get(key)
+    if not value:
+        return None
+    root = Path(value).expanduser()
+    if not root.is_absolute() or not root.is_dir():
+        raise ValueError(f"Configured experiment data root must be an existing absolute directory: {root}")
+    return root.resolve()
+
+def resolve(path,base=None):
+    if base is None: base = WORKSPACE
+    p = Path(path).expanduser()
+    candidate = p if p.is_absolute() else Path(base) / p
+    candidate = Path(os.path.abspath(candidate))
+    try:
+        relative = candidate.relative_to(WORKSPACE)
+    except ValueError:
+        relative = None
+    if relative and len(relative.parts) >= 2 and relative.parts[0].lower() == "out" and relative.parts[1] in JINGBIAN_FOLDERS:
+        location = jingbian_data_root()
+        if location is not None:
+            return location.joinpath(*relative.parts[1:]).resolve()
+    if relative and len(relative.parts) >= 3 and relative.parts[:2] == ("out", "research") and relative.parts[2] in ("jingbian-q-5km", "qp-qs-2d", "loess-apparent-attenuation"):
+        location = experiment_data_root("q_root", "SEISWAVE_Q_ROOT")
+        if location is not None:
+            return location.joinpath(*relative.parts[2:]).resolve()
+    if relative and len(relative.parts) >= 2 and relative.parts[:2] == ("out", "surface_wave_masw"):
+        location = experiment_data_root("surface_wave_root", "SEISWAVE_SURFACE_WAVE_ROOT")
+        if location is not None:
+            return location.joinpath(*relative.parts[2:]).resolve()
+    return candidate.resolve()
 
 def load_config(path):
     return resolve_style(json.loads(Path(path).read_text(encoding='utf-8-sig')))
 
 def setup(cfg):
-    """All generated artifacts must stay in this checkout's outer out directory."""
+    """Keep generated artifacts in out, or in the explicitly configured Jingbian analysis folders."""
     root=resolve(cfg['output_dir']);allowed=(WORKSPACE/'out').resolve()
-    if not root.is_relative_to(allowed) or root==allowed:raise ValueError(f'output_dir must be a subdirectory of {allowed}')
+    permitted = root.is_relative_to(allowed) and root != allowed
+    if not permitted:
+        location = jingbian_data_root()
+        analysis_roots = [] if location is None else [location / "jingbian_15Hz_2m_analysis", location / "jingbian_30Hz_2m_analysis"]
+        permitted = any(root.is_relative_to(p.resolve()) for p in analysis_roots)
+    if not permitted:
+        q = experiment_data_root("q_root", "SEISWAVE_Q_ROOT")
+        surface = experiment_data_root("surface_wave_root", "SEISWAVE_SURFACE_WAVE_ROOT")
+        permitted = ((q is not None and any(root.is_relative_to((q / group).resolve()) for group in ("jingbian-q-5km", "qp-qs-2d", "loess-apparent-attenuation"))) or (surface is not None and root.is_relative_to(surface) and root != surface))
+    if not permitted:raise ValueError(f'output_dir must be under {allowed} or a configured experiment analysis directory')
     inputs=[]
     if cfg.get('input_dir'):inputs.append(resolve(cfg['input_dir']))
     for dataset in cfg.get('datasets',[]):

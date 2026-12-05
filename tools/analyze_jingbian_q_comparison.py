@@ -5,6 +5,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime,timezone,timedelta
 sys.path.insert(0,str(Path(__file__).resolve().parent/'seismic_plotting'))
 from seisplot.publication import style_catalog
+from experiment_paths import allowed_q_output
 DISPLAY_COLORS=style_catalog()['colors']
 import numpy as np
 from scipy.ndimage import uniform_filter1d
@@ -62,7 +63,7 @@ def read_vts(path,model=False,stride=4):
  return v,xyz
 def main():
  parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--input',type=Path,default=OUT/'research/jingbian-q-5km');args=parser.parse_args();root=args.input.resolve()
- assert root.is_relative_to(OUT.resolve()) and(root/'SIMULATIONS_COMPLETE.txt').exists()
+ assert allowed_q_output(root) and (root/'SIMULATIONS_COMPLETE.txt').exists()
  figdir=root/'figures';data=root/'analysis';figdir.mkdir(exist_ok=True);data.mkdir(exist_ok=True)
  plt.rcParams.update({'font.family':'serif','font.serif':['Times New Roman','DejaVu Serif'],'font.size':10,
   'axes.linewidth':.65,'lines.linewidth':.8,'xtick.direction':'in','ytick.direction':'in','svg.fonttype':'none','savefig.facecolor':'white'})
@@ -292,8 +293,9 @@ def main():
  shutil.copy2(Path(__file__),analysis_source/Path(__file__).name)
  shutil.copy2(REPO/'docs/二维黏弹性Q值.md',analysis_source/'Qp_Qs方法说明.md')
  shutil.copy2(REPO/'tools/export_gsls_fit_curves.cpp',analysis_source/'export_gsls_fit_curves.cpp')
- shutil.copy2(REPO/'cmake/Targets.cmake',analysis_source/'Targets.cmake')
- (analysis_source/'复现补充说明.md').write_text('本目录是求解开始后补充的分析代码与构建目标。source_worktree.zip保留求解开始时的源树。重建全部分析时，将本目录的analyze_jingbian_q_comparison.py及export_gsls_fit_curves.cpp置于解压源码tools目录，将Targets.cmake置于cmake目录，再构建seis_gsls_fit_curves。拟合导出调用与求解器相同的GSLS拟合函数，只用于展示实验频带的本构曲线，不作为独立传播验证。\n',encoding='utf-8')
+ for name in ['Targets.cmake', 'GuiTargets.cmake', 'ValidationTargets.cmake']:
+  shutil.copy2(REPO/'cmake'/name, analysis_source/name)
+ (analysis_source/'复现补充说明.md').write_text('本目录是求解开始后补充的分析代码与构建目标。source_worktree.zip保留求解开始时的源树。重建全部分析时，将本目录的analyze_jingbian_q_comparison.py及export_gsls_fit_curves.cpp置于解压源码tools目录，将三个目标配置文件置于cmake目录，再构建seis_gsls_fit_curves。拟合导出调用与求解器相同的GSLS拟合函数，只用于展示实验频带的本构曲线，不作为独立传播验证。\n',encoding='utf-8')
  summary_zip=root.parent/'靖边5公里_Q值波场对照_图件与分析.zip'
  files=[root/'实验报告.md',root/'index.html',root/'producer.json',root/'analysis_manifest.json']+list(figdir.glob('*'))+list(data.glob('*'))+list(analysis_source.glob('*'))
  with zipfile.ZipFile(summary_zip,'w',zipfile.ZIP_DEFLATED) as z:

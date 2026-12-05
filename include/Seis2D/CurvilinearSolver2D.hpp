@@ -7,6 +7,7 @@
 #include <array>
 #include <filesystem>
 #include <memory>
+#include <string>
 #include <vector>
 namespace Seis2D::Curvilinear {
 using Seis3D::Curvilinear::BackendInfo3D;
@@ -25,6 +26,16 @@ struct Layer {
     double thickness{}, vp{}, vs{}, density{};
     double qp{100},qs{60};
     bool operator==(const Layer &) const = default;
+};
+// Regular X-Z material grid imported from SEG-Y. Samples are stored X-fastest
+// and may be resampled onto the curvilinear computational grid at initialization.
+struct ImportedMaterialGrid {
+    int nx{}, nz{};
+    double x0{}, z0{}, dx{}, dz{};
+    std::string sourceVp, sourceVs, sourceDensity;
+    std::vector<float> vp, vs, density;
+    // First solid sample depth for each X trace, in the same coordinate system as z0.
+    std::vector<float> surfaceDepth;
 };
 struct Parameters {
     Precision precision{Precision::Float64};
@@ -50,6 +61,8 @@ struct Parameters {
     bool layered{};
     SeisWave::Rheology::Settings attenuation;
     bool importedSurface{};
+    bool useImportedMaterial{};
+    std::shared_ptr<const ImportedMaterialGrid> importedMaterial;
     double surfaceDatum{}; // z = datum - elevation; depth is positive downward.
     SurfaceSamples surfaceSamples;
     std::vector<Layer> layers{{20, 1500, 700, 2050}, {50, 2500, 1300, 2250}, {0, 4000, 2300, 2650}};

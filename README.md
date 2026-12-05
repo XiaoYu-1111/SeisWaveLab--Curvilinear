@@ -204,7 +204,7 @@ SeisWaveLab_Curvilinear_Workspace/
    └─ documentation/、blog/          离线说明与发布包
 ```
 
-构建缓存、模拟数据、临时截图、Python 字节码和发布包统一放在外层 `out`。`docs/images` 的发表图片、`docs/data` 的基准证据和 `resources` 的原始资源随仓库版本管理。实验目录是本地运行产物，新克隆仓库需要自行准备输入并生成结果；目录规则见[仓库组织](docs/仓库目录说明.md)。
+构建缓存、默认模拟数据、临时截图、Python 字节码和发布包统一放在外层 `out`；靖边 15/30 Hz 历史实验可通过本机路径配置迁移到外部数据盘，`out/jingbian_*` 可作为兼容连接。`docs/images` 的发表图片、`docs/data` 的基准证据和 `resources` 的原始资源随仓库版本管理。实验目录是本地运行产物，新克隆仓库需要自行准备输入并生成结果；目录规则见[仓库组织](docs/仓库目录说明.md)。
 
 ## 实现与实验流程
 

@@ -6,6 +6,7 @@ remain under the workspace out/. Build seis2d_experiment before --run.
 from pathlib import Path
 from datetime import datetime, timezone, timedelta
 import argparse, ctypes, hashlib, json, os, shutil, subprocess, sys, zipfile
+from experiment_paths import allowed_q_output
 
 REPO=Path(__file__).resolve().parents[1]
 WORK=REPO.parent; OUT=WORK/'out'
@@ -81,7 +82,7 @@ def run(root):
   lock.unlink(missing_ok=True)
 def main():
  p=argparse.ArgumentParser(description=__doc__);p.add_argument('--run',action='store_true');p.add_argument('--output',type=Path,default=OUT/'research/jingbian-q-5km');p.add_argument('--skip-analysis',action='store_true');args=p.parse_args()
- root=args.output.resolve();assert root.is_relative_to(OUT.resolve()) and root!=OUT.resolve()
+ root=args.output.resolve();assert allowed_q_output(root)
  if args.run:run(root)
  if not args.skip_analysis:
   subprocess.run([sys.executable,'-B',str(REPO/'tools/analyze_jingbian_q_comparison.py'),'--input',str(root)],check=True)

@@ -1,0 +1,52 @@
+{
+  "dimensions_nodes": [
+    1001,
+    601
+  ],
+  "extent_m": {
+    "x": [
+      0,
+      1000
+    ],
+    "z": [
+      0,
+      600
+    ]
+  },
+  "sampling_m": {
+    "dx": 1.0,
+    "dz": 1.0
+  },
+  "trace_count": 1001,
+  "samples_per_trace": 601,
+  "sample_format": "SEG-Y format code 1, IBM float32",
+  "density_unit_in_file": "g/cm^3",
+  "air_mask": "zero-valued samples above first valid sample on each trace",
+  "surface_depth_range_m": [
+    1.0,
+    100.0
+  ],
+  "surface_profile": {
+    "type": "smooth deterministic random relief",
+    "random_seed": 20261205,
+    "sinusoid_wavelengths_m": [
+      95,
+      125,
+      165,
+      220,
+      290,
+      360
+    ]
+  },
+  "deep_horizontal_interfaces_m": [
+    120.0,
+    240.0,
+    360.0,
+    480.0
+  ],
+  "files": {
+    "Vp": "理论模型_纵波速度.sgy",
+    "Vs": "理论模型_横波速度.sgy",
+    "Density": "理论模型_密度.sgy"
+  }
+}
