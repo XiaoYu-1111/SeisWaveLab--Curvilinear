@@ -13,8 +13,10 @@
 #include "ScalarLegendStrip.hpp"
 #include "Seis2D/AcousticSolver2D.hpp"
 #include "Seis2D/ModelIo2D.hpp"
+#include "Seis2D/SegyMaterialImport2D.hpp"
 #include "Seis2D/SurfaceSurvey2D.hpp"
 #include "SeisCommon/BackgroundRunner.hpp"
+#include "SeisCommon/SegyIo.hpp"
 #include "SimulationTiming.hpp"
 #include "WorkspaceSidebar2D.hpp"
 #include "imgui.h"
@@ -42,11 +44,13 @@ using namespace Seis3D::Curvilinear::Ui;
 namespace Palettes = Seis3D::Curvilinear::RecordPalettes;
 namespace {
 std::optional<Options> acousticDraft;
+std::optional<Parameters> acousticInternalDraft, acousticExternalDraft;
+std::optional<SeisWave::Ui::TerrainEditorState2D> acousticTerrainDraft, acousticInternalTerrainDraft;
 const char *l(const char *a, const char *b) { return language3D() ? b : a; }
 std::filesystem::path path(const char *text) {
     return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t *>(text)));
 }
-void browse(std::array<char, 2048> &field, bool surface) {
+void browse(std::array<char, 2048> &field, bool surface, bool segy = false) {
 #ifdef _WIN32
     std::array<wchar_t, 32768> file{};
     OPENFILENAMEW dialog{};
@@ -54,7 +58,7 @@ void browse(std::array<char, 2048> &field, bool surface) {
     dialog.lpstrFile = file.data();
     dialog.nMaxFile = static_cast<DWORD>(file.size());
     dialog.lpstrFilter =
-        surface ? L"Elevation CSV\0*.csv;*.txt\0All\0*.*\0" : L"Model VTS\0*.vts\0All\0*.*\0";
+        segy ? L"SEG-Y model\0*.sgy;*.segy\0All\0*.*\0" : surface ? L"Elevation CSV\0*.csv;*.txt\0All\0*.*\0" : L"Model VTS\0*.vts\0All\0*.*\0";
     dialog.Flags = OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST;
     if (GetOpenFileNameW(&dialog)) {
         auto p = std::filesystem::path(file.data()).u8string();
@@ -64,6 +68,7 @@ void browse(std::array<char, 2048> &field, bool surface) {
 #else
     (void)field;
     (void)surface;
+    (void)segy;
 #endif
 }
 struct Publication {
@@ -103,7 +108,11 @@ struct Workspace {
     std::uint64_t recordGeneration{1};
     float clip{.5f}, absorberOpacity{SeisWave::Ui::defaultAbsorberOpacity2D};
     std::string error, status;
-    std::array<char, 2048> modelPath{}, surfacePath{};
+    std::array<char, 2048> modelPath{}, surfacePath{}, vpModelPath{}, densityModelPath{};
+    double importedDx{5}, importedDz{5}, importedComputeSpacing{};
+    bool importedDensityGcc{true};
+    std::optional<Parameters> internalMaterialDraft, externalMaterialDraft;
+    SeisWave::Ui::TerrainEditorState2D internalTerrainDraft;
     std::array<bool, 2> fitted{};
     ImRect runRect, waveRect, recordsRect, recordPlotRect, frequencyRect;
     SeisWave::Ui::ParameterActions2D sessionActions;
@@ -223,6 +232,12 @@ struct Workspace {
         }
     }
     Workspace() {
+        if (acousticDraft) {
+            internalMaterialDraft = acousticInternalDraft;
+            externalMaterialDraft = acousticExternalDraft;
+            internalTerrainDraft = acousticInternalTerrainDraft.value_or(SeisWave::Ui::TerrainEditorState2D{});
+            if (acousticTerrainDraft) modelEditor.restoreTerrainState(*acousticTerrainDraft);
+        }
         if (!acousticDraft) {
             SeisWave::Ui::applyInitialModel2D(options.model, true);
             options.model.autoSurfaceReceivers = true;
@@ -243,10 +258,147 @@ struct Workspace {
             options.model.attenuation.enabled = false;
             options.compute = input->compute;
             options.backend = input->backend;
+            clearTerrainPreset();
         }
         backend = static_cast<int>(options.backend);
         precision = options.model.precision == Precision::Float32 ? 1 : 0;
+        restoreImportControlsFromModel();
+        if (options.model.useImportedMaterial) { externalMaterialDraft = options.model; clearTerrainPreset(); }
+        else { internalMaterialDraft = options.model; internalTerrainDraft = modelEditor.terrainState(); }
         syncSurfaceReceivers();
+    }
+    void rememberDraft() const {
+        acousticDraft = options;
+        acousticInternalDraft = internalMaterialDraft;
+        acousticExternalDraft = externalMaterialDraft;
+        acousticTerrainDraft = modelEditor.terrainState();
+        if (options.model.useImportedMaterial) {
+            acousticExternalDraft = options.model;
+            acousticInternalTerrainDraft = internalTerrainDraft;
+        } else {
+            acousticInternalDraft = options.model;
+            acousticInternalTerrainDraft = modelEditor.terrainState();
+        }
+    }
+    void restoreImportControlsFromModel() {
+        if (!options.model.useImportedMaterial || !options.model.importedMaterial) return;
+        const auto &m = *options.model.importedMaterial;
+        importedDx = m.dx;
+        importedDz = m.dz;
+        importedDensityGcc = m.sourceDensityInGPerCm3;
+        importedComputeSpacing = options.model.spacing;
+        std::snprintf(vpModelPath.data(), vpModelPath.size(), "%s", m.sourceVp.c_str());
+        std::snprintf(densityModelPath.data(), densityModelPath.size(), "%s", m.sourceDensity.c_str());
+    }
+    bool setComputeSpacing(double spacing) {
+        if (options.model.useImportedMaterial) return resampleMaterial(spacing);
+        options.model.spacing = spacing;
+        importedComputeSpacing = spacing; // Honor a compute spacing explicitly chosen before importing.
+        return true;
+    }
+    bool resampleMaterial(double spacing) {
+        Parameters next;
+        if (!resampleImportedMaterialGrid(options.model, spacing, true, next, error)) return false;
+        options.model = std::move(next);
+        importedComputeSpacing = options.model.spacing;
+        syncSurfaceReceivers();
+        externalMaterialDraft = options.model;
+        nextCapacityRefresh = 0;
+        fit = true;
+        status = l("Compute grid resampled; source dx/dz and terrain unchanged. Apply to rebuild.",
+                   "已调整计算间距并同步网格数；原始 dx/dz 和地形保持不变，应用后重建。");
+        return true;
+    }
+    void clearTerrainPreset() {
+        modelEditor.openLayers = modelEditor.openTerrain = false;
+        modelEditor.terrainPreset = -1;
+        modelEditor.terrainPresetSource.clear();
+    }
+    bool importMaterialModel() {
+        ImportedMaterialGrid grid;
+        const SegyMaterialImportOptions config{importedDx, importedDz, 0, 0, importedDensityGcc};
+        if (!readAcousticSegyMaterialGrid(path(vpModelPath.data()), path(densityModelPath.data()),
+                                          config, grid, error)) return false;
+        Parameters next;
+        if (!stageSegyMaterialGrid(std::move(grid), options.model, true, next, error, importedComputeSpacing)) return false;
+        modelEditor.fitAcquisition(next);
+        if (!options.model.useImportedMaterial) {
+            internalMaterialDraft = options.model;
+            internalTerrainDraft = modelEditor.terrainState();
+        }
+        options.model = std::move(next);
+        importedComputeSpacing = options.model.spacing;
+        clearTerrainPreset();
+        syncSurfaceReceivers();
+        externalMaterialDraft = options.model;
+        error.clear();
+        status = l("SEG-Y Vp / density staged; apply to rebuild. Vs is not used.",
+                   "SEG-Y Vp / 密度已载入；应用后重建。声波计算不使用 Vs。");
+        fit = true;
+        return true;
+    }
+    void selectMaterialSource(bool external) {
+        if (options.model.useImportedMaterial == external) return;
+        if (external) {
+            if (!externalMaterialDraft) {
+                error = l("Load a SEG-Y model first.", "请先载入 SEG-Y 模型。");
+                return;
+            }
+            internalMaterialDraft = options.model;
+            internalTerrainDraft = modelEditor.terrainState();
+            options.model = *externalMaterialDraft;
+        } else {
+            externalMaterialDraft = options.model;
+            if (internalMaterialDraft) options.model = *internalMaterialDraft;
+            else {
+                options.model = Parameters{};
+                SeisWave::Ui::applyInitialModel2D(options.model, true);
+            }
+            options.model.useImportedMaterial = false;
+        }
+        restoreImportControlsFromModel();
+        if (options.model.useImportedMaterial) clearTerrainPreset();
+        else {
+            modelEditor.restoreTerrainState(internalTerrainDraft);
+            modelEditor.openLayers = modelEditor.openTerrain = false;
+        }
+        modelEditor.fitAcquisition(options.model);
+        syncSurfaceReceivers();
+        error.clear();
+        status = l("Model source changed; apply to rebuild.", "模型来源已切换；应用后重建。");
+        fit = true;
+    }
+    void materialImportControls() {
+        int selected = options.model.useImportedMaterial ? 1 : 0;
+        if (SeisWave::Ui::choiceField2D(l("Material source", "物性模型来源"), &selected,
+                l("Program-generated model\0External SEG-Y model\0", "程序内生成模型\0外部 SEG-Y 模型\0")))
+            selectMaterialSource(selected == 1);
+        if (ImGui::TreeNode(l("Import SEG-Y Vp / density", "导入 SEG-Y Vp / 密度"))) {
+            ImGui::TextUnformatted(l("Vp (m/s)", "Vp（m/s）"));
+            ImGui::SetNextItemWidth(-1);
+            ImGui::InputText("##acousticVpSegy", vpModelPath.data(), vpModelPath.size());
+            if (ImGui::Button(l("Browse Vp SEG-Y", "选择 Vp SEG-Y"))) browse(vpModelPath, false, true);
+            ImGui::TextUnformatted(l("Density", "密度"));
+            ImGui::SetNextItemWidth(-1);
+            ImGui::InputText("##acousticDensitySegy", densityModelPath.data(), densityModelPath.size());
+            if (ImGui::Button(l("Browse density SEG-Y", "选择密度 SEG-Y"))) browse(densityModelPath, false, true);
+            number(l("Source SEG-Y dx (m)", "原始 SEG-Y 水平采样 dx（m）"), &importedDx);
+            number(l("Source SEG-Y dz (m)", "原始 SEG-Y 垂向采样 dz（m）"), &importedDz);
+            number(l("Target compute h (m); 0 = source dx", "导入后的计算间距 h（m；0=原始dx）"), &importedComputeSpacing);
+            ImGui::TextWrapped("%s", l("Source dx/dz describe the file and take effect on load. Compute h is independent; smaller h resamples without adding source information.",
+                "原始 dx/dz 是文件实际采样间距，修改后重新载入才生效。计算间距 h 可独立设置；加密网格不会增加原始模型信息。"));
+            ImGui::Checkbox(l("Density in g/cm3 (otherwise kg/m3)", "密度为 g/cm³（关闭则为 kg/m³）"), &importedDensityGcc);
+            if (ImGui::Button(l("Load SEG-Y materials", "载入 SEG-Y 物性模型"))) importMaterialModel();
+            ImGui::TextWrapped("%s", l("Matching zero prefixes define air. Terrain follows the first solid sample; materials use physical depth. Q is not imported.",
+                "两文件连续零值前缀表示空气；首个有效样点确定地表，物性按物理深度采样，保持原始水平层位。不导入Q值。"));
+            ImGui::TreePop();
+        }
+        if (options.model.useImportedMaterial && options.model.importedMaterial) {
+            const auto &m = *options.model.importedMaterial;
+            ImGui::TextWrapped("SEG-Y: %d × %d | dx %.3g m | dz %.3g m", m.nx, m.nz, m.dx, m.dz);
+            ImGui::TextWrapped("%s", l("Changing compute h updates Nx/Nz within the current physical extent; source dx/dz remain unchanged.",
+                "修改计算间距 h 会按当前物理范围同步调整 Nx/Nz；原始 dx/dz 保持不变。"));
+        }
     }
     void syncSurfaceReceivers() { synchronizeSurfaceReceivers(options.model, true, 4096); }
     ~Workspace() {
@@ -488,15 +640,14 @@ struct Workspace {
         auto id = std::string("##") + label;
         ImGui::InputInt(id.c_str(), value, 0, 0);
     }
-    void number(const char *label, double *value) {
+    bool number(const char *label, double *value) {
         if (label[0] == '#') {
-            ImGui::InputDouble(label, value, 0, 0, "%.5g");
-            return;
+            return ImGui::InputDouble(label, value, 0, 0, "%.5g");
         }
         ImGui::TextUnformatted(label);
         ImGui::SetNextItemWidth(-1);
         auto id = std::string("##") + label;
-        ImGui::InputDouble(id.c_str(), value, 0, 0, "%.5g");
+        return ImGui::InputDouble(id.c_str(), value, 0, 0, "%.5g");
     }
     bool dirty() const {
         return !simulation.initialized() || options != simulation.options() ||
@@ -507,6 +658,7 @@ struct Workspace {
         if (!simulation.initialized())
             return;
         options = simulation.options();
+        restoreImportControlsFromModel();
         backend = static_cast<int>(options.backend);
         precision = options.model.precision == Precision::Float32 ? 1 : 0;
         modelEditor.terrainPreset = activeTerrainPreset;
@@ -519,6 +671,9 @@ struct Workspace {
         status.clear();
     }
     void defaults() {
+        internalMaterialDraft.reset();
+        externalMaterialDraft.reset();
+        importedComputeSpacing = 0;
         options = defaultOptions();
         palette = modelPalette = 1;
         SeisWave::Ui::applyInitialModel2D(options.model, true);
@@ -548,7 +703,7 @@ struct Workspace {
         const SeisWave::Ui::ParameterSession2D session{
             simulation.initialized(), dirty(),
             simulation.initialized() ? simulation.options().model.frequency : 0,
-            simulation.initialized() ? simulation.dt() : 0, error};
+            simulation.initialized() ? simulation.dt() : 0, error, running, worker.busy(), simulation.completed(), simulation.step() > 0};
         ImGui::BeginChild("##AcousticParameterFields", {0, -session.height()}, ImGuiChildFlags_None,
                           ImGuiWindowFlags_AlwaysVerticalScrollbar);
         fieldsWindowId = ImGui::GetCurrentWindow()->ID;
@@ -567,10 +722,13 @@ struct Workspace {
             ImGui::TextWrapped("%s", status.c_str());
         if (chrome.category == 0 &&
             parameterGroup(l("Model and terrain", "模型与地形"), ImGuiTreeNodeFlags_DefaultOpen)) {
+            materialImportControls();
             capacityControls();
             integer("Nx", &options.model.nx);
             integer("Nz", &options.model.nz);
-            number(l("Spacing (m)", "间距 (m)"), &options.model.spacing);
+            double computeSpacing = options.model.spacing;
+            if (number(l("Compute grid h (m)", "计算网格间距 h（m）"), &computeSpacing))
+                setComputeSpacing(computeSpacing);
             double width = (options.model.nx - 1) * options.model.spacing,
                    depth = (options.model.nz - 1) * options.model.spacing;
             ImGui::TextUnformatted(l("Model width / depth (m)", "模型宽度 / 深度（m）"));
@@ -582,6 +740,7 @@ struct Workspace {
             if (ImGui::InputDouble("##acousticDepth", &depth, 0, 0, "%.2f") && std::isfinite(depth) &&
                 depth > 0 && options.model.spacing > 0 && depth / options.model.spacing <= 16383)
                 options.model.nz = std::max(16, int(std::llround(depth / options.model.spacing)) + 1);
+            ImGui::BeginDisabled(options.model.useImportedMaterial);
             ImGui::Checkbox(l("Layered", "分层模型"), &options.model.layered);
             if (options.model.layered) {
                 ImGui::Text("%zu %s", options.model.layers.size(),
@@ -602,8 +761,9 @@ struct Workspace {
             ImGui::Checkbox(l("Imported elevation", "使用外部高程"), &options.model.importedSurface);
             number(l("Relief (m)", "起伏 (m)"), &options.model.relief);
             number(l("Terrain wavelength (m)", "地形波长 (m)"), &options.model.wavelength);
-            number(l("Flatten depth; 0 auto", "展平深度；0 自动"), &options.model.flattenDepth);
             number(l("Datum (m)", "高程基准 (m)"), &options.model.surfaceDatum);
+            ImGui::EndDisabled();
+            number(l("Flatten depth; 0 auto", "展平深度；0 自动"), &options.model.flattenDepth);
         }
         if (chrome.category == 1 &&
             parameterGroup(l("Source and receivers", "震源与接收"), ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -751,6 +911,7 @@ struct Workspace {
                 }
             }
             ImGui::SetNextItemWidth(-1);
+            ImGui::BeginDisabled(options.model.useImportedMaterial);
             ImGui::InputText("##acousticSurface", surfacePath.data(), surfacePath.size());
             if (ImGui::Button(l("Browse DEM profile", "选择高程")))
                 browse(surfacePath, true);
@@ -758,6 +919,7 @@ struct Workspace {
             if (ImGui::Button(l("Load profile", "载入高程"))) {
                 modelEditor.loadTerrain();
             }
+            ImGui::EndDisabled();
         }
         if (chrome.category == 3 &&
             parameterGroup(l("Pressure display", "声学压力 p 显示"), ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -1311,7 +1473,7 @@ struct Workspace {
 };
 void verifyInteractions(Workspace &app, SeisWave::Ui::AppRuntime &runtime,
                         const std::function<void()> &render) {
-    auto require = [](bool value, const char *message) {
+    auto require = [](bool value, const std::string &message) {
         if (!value)
             throw std::runtime_error(message);
     };
@@ -1768,6 +1930,82 @@ void verifyInteractions(Workspace &app, SeisWave::Ui::AppRuntime &runtime,
     require(app.apply(), "Acoustic manual rebuild failed after auto mode");
     require(app.simulation.receivers().size() == 5 && app.simulation.options().model.receiverDepth == 3,
             "Acoustic auto mode overwrote the manual line");
+    // Exercise the actual SEG-Y UI callbacks, including mode switches and failed import rollback.
+    const auto importFolder = folder / "segy-ui";
+    std::filesystem::create_directories(importFolder);
+    SeisWave::ImportedRecords fixture;
+    fixture.dt = .001;
+    for (int x = 0; x < 41; ++x) {
+        SeisWave::ImportedTrace trace;
+        trace.position[0] = x * 2;
+        trace.samples.resize(81);
+        for (int z = 0; z < 81; ++z)
+            trace.samples[z] = z < 5 + int(std::llround(2 * std::sin(x * .15))) ? 0 : z < 30 ? 1800 : 3000;
+        fixture.traces.push_back(std::move(trace));
+    }
+    const auto vpFile = importFolder / std::filesystem::path(u8"纵波速度.sgy");
+    const auto rhoFile = importFolder / std::filesystem::path(u8"密度.sgy");
+    require(SeisWave::writeSegy(fixture.view(1), 0, vpFile, app.error), app.error);
+    for (auto &trace : fixture.traces) for (auto &v : trace.samples) if (v > 0) v = 2;
+    require(SeisWave::writeSegy(fixture.view(2), 0, rhoFile, app.error), app.error);
+    const auto fillPath = [](auto &field, const auto &p) {
+        const auto text = p.u8string();
+        std::snprintf(field.data(), field.size(), "%s", reinterpret_cast<const char *>(text.c_str()));
+    };
+    fillPath(app.vpModelPath, vpFile); fillPath(app.densityModelPath, rhoFile);
+    app.importedDx = app.importedDz = 2;
+    app.options.model.frequency = 5;
+    const auto internal = app.options.model;
+    const auto internalTerrain = app.modelEditor.terrainState();
+    const auto activeBeforeImport = app.simulation.options().model;
+    require(app.importMaterialModel() && app.options.model.useImportedMaterial, "Acoustic SEG-Y UI import failed: " + app.error);
+    const auto imported = app.options.model;
+    require(app.simulation.options().model == activeBeforeImport, "Import mutated active solver before apply");
+    app.chrome.category = 0;
+    render(); render();
+    require(app.apply() && app.simulation.advance(4, app.error), "Acoustic imported UI apply failed: " + app.error);
+    app.accept(app.publish()); render(); render(); capture("segy-air-mask.ppm");
+    app.selectMaterialSource(false);
+    require(app.options.model == internal && app.simulation.options().model.useImportedMaterial &&
+                app.modelEditor.terrainPreset == internalTerrain.preset && app.modelEditor.terrainPresetSource == internalTerrain.source,
+            "Switching to internal model lost draft / terrain editor state or changed active solver");
+    require(app.apply(), "Internal model apply after SEG-Y failed");
+    app.selectMaterialSource(true);
+    require(app.options.model == imported && app.apply(), "Returning to external SEG-Y failed");
+    require(app.setComputeSpacing(1.) && app.options.model.spacing == 1 &&
+                app.options.model.nx == 81 && app.options.model.nz == 151 &&
+                app.options.model.importedMaterial == imported.importedMaterial &&
+                app.simulation.options().model.spacing == 2,
+            "Compute-spacing UI callback did not preserve physical extent / active solver");
+    require(app.apply(), "Non-5m resampled UI apply failed: " + app.error);
+    {
+        const auto savedDraft = acousticDraft;
+        acousticDraft = app.options;
+        Workspace reopened;
+        acousticDraft = savedDraft;
+        require(reopened.importedDx == 2 && reopened.importedDz == 2 && reopened.importedComputeSpacing == 1 &&
+                    std::string(reopened.vpModelPath.data()) == std::string(app.vpModelPath.data()),
+                "Reopening acoustic workspace reset source sampling to 5m");
+    }
+    app.importedDx = app.importedDz = 5; // Simulate stale pending inputs before restoring the model.
+    app.selectMaterialSource(false);
+    app.selectMaterialSource(true);
+    require(app.importedDx == 2 && app.importedDz == 2 && app.importedComputeSpacing == 1 &&
+                app.options.model.spacing == 1, "Source switch reset loaded sampling to 5m");
+    require(app.importMaterialModel() && app.options.model.spacing == 1 && app.options.model.nx == 81,
+            "Reimport reset custom computation spacing to source dx");
+    const auto afterReimport = app.options.model;
+    require(!app.resampleMaterial(0) && app.options.model == afterReimport, "Failed spacing edit changed pending model");
+    app.error.clear();
+    fillPath(app.vpModelPath, importFolder / "missing.sgy");
+    require(!app.importMaterialModel() && app.options.model == afterReimport,
+            "Failed SEG-Y UI import changed the pending model");
+    app.error.clear();
+    app.selectMaterialSource(false);
+    require(app.apply(), "Returning to internal model after failed SEG-Y failed");
+    require(app.setComputeSpacing(1.25) && app.importedComputeSpacing == 1.25,
+            "Compute spacing chosen before import was not retained");
+    app.undoEdits();
     std::filesystem::create_directories(folder);
     std::ofstream(folder / "ui-interactions.txt")
         << "PASS: Space pause/run + background progression; N single step + pending input apply; C "
@@ -1782,7 +2020,7 @@ void verifyInteractions(Workspace &app, SeisWave::Ui::AppRuntime &runtime,
            "capacity; actual CPU/CUDA and FP32/FP64 dropdown refresh / auto-manual RAM switch; uniform "
            "surface receiver button / applied geometry; actual DRP selector / staged isolation / capacity "
            "refresh / apply-run / return P1; automatic surface resize / stable desired count / mapped "
-           "coordinates / manual override\n";
+           "coordinates / manual override; SEG-Y air-mask import / Chinese paths / staged apply / internal-external switch / failed import rollback / independent computation spacing / resize / reopen sampling restore / reimport spacing retention\n";
     std::cout
         << "Acoustic interactions PASS: keyboard / focus guards / equal aspect / acquisition overlays\n";
 }
@@ -1797,6 +2035,10 @@ int runWorkbench(bool smoke) {
         app.options = defaultOptions();
         SeisWave::Ui::applyInitialModel2D(app.options.model, true);
         app.options.model.autoSurfaceReceivers = true;
+        // UI coverage needs a short live record, not the complete default physical
+        // experiment. Long-time accuracy is exercised by the numerical targets.
+        app.options.model.duration = .08;
+        app.options.model.maxSteps = 100;
         app.syncSurfaceReceivers();
         app.backend = 0;
         app.precision = 1;
@@ -1850,7 +2092,7 @@ int runWorkbench(bool smoke) {
             app.running = false;
             app.wait();
             if (!smoke)
-                acousticDraft = app.options;
+                app.rememberDraft();
             return app.home ? SeisWave::Ui::returnHome : app.navigation.requested;
         }
         app.queue();
@@ -1954,7 +2196,7 @@ int runWorkbench(bool smoke) {
         }
     }
     if (!smoke)
-        acousticDraft = app.options;
+        app.rememberDraft();
     return 0;
 }
 int validateCapacityWorkflow() {

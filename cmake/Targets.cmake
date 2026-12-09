@@ -75,10 +75,11 @@ if(SEIS3D_ENABLE_OPENMP)
     endif()
 endif()
 # Independent physics modules share immutable model definitions and device discovery.
-add_library(seis2d_model STATIC "${SEIS3D_SOURCE_ROOT}/src/two_d/SurfaceProfile.cpp")
+add_library(seis2d_model STATIC "${SEIS3D_SOURCE_ROOT}/src/two_d/SurfaceProfile.cpp"
+    "${SEIS3D_SOURCE_ROOT}/src/two_d/SegyMaterialImport2D.cpp")
 target_include_directories(seis2d_model PUBLIC "${SEIS3D_SOURCE_ROOT}/include")
 seis3d_target_options(seis2d_model)
-add_library(seis2d_curvilinear_core STATIC "${SEIS3D_SOURCE_ROOT}/src/two_d/CurvilinearSolver2D.cpp" "${SEIS3D_SOURCE_ROOT}/src/two_d/ModelIo2D.cpp" "${SEIS3D_SOURCE_ROOT}/src/two_d/SegyMaterialImport2D.cpp")
+add_library(seis2d_curvilinear_core STATIC "${SEIS3D_SOURCE_ROOT}/src/two_d/CurvilinearSolver2D.cpp" "${SEIS3D_SOURCE_ROOT}/src/two_d/ModelIo2D.cpp")
 target_sources(seis2d_curvilinear_core PRIVATE "${SEIS3D_SOURCE_ROOT}/src/two_d/AsyncSimulation2D.cpp")
 
 target_sources(seis2d_curvilinear_core PRIVATE ${seis2dPublicHeaders}

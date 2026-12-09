@@ -52,6 +52,10 @@ int main(int argc, char **argv) {
             return Seis2D::Curvilinear::Ui::runWorkbench2D(true);
         if (mode == "--smoke-2d-themes")
             return Seis2D::Curvilinear::Ui::validateThemePanels2D();
+        if (mode == "--benchmark-2d-display")
+            return Seis2D::Curvilinear::Ui::benchmarkElasticDisplay2D();
+        if (mode == "--smoke-2d-upgrade")
+            return Seis2D::Curvilinear::Ui::validateElasticUiUpgrade2D();
         if (mode == "--smoke-2d-model")
             return Seis2D::Curvilinear::Ui::validateModelWorkflow2D();
         if (mode == "--smoke-2d-pml")

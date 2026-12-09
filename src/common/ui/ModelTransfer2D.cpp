@@ -1,6 +1,7 @@
 #include "ModelTransfer2D.hpp"
 #include "Seis2D/AcousticSolver2D.hpp"
 #include "Seis2D/ModelIo2D.hpp"
+#include "Seis2D/SegyMaterialImport2D.hpp"
 #include <algorithm>
 #include <cmath>
 namespace SeisWave::Ui {
@@ -31,6 +32,16 @@ bool loadInputModel2D(const std::filesystem::path &path, ModelTransfer2D &output
 bool prepareElasticTransfer(ModelTransfer2D &input, Module2D target, std::string &error) {
     auto copy = input;
     auto &p = copy.model;
+    if (p.useImportedMaterial && target == Module2D::Viscoelastic) {
+        error = "External SEG-Y material currently has no Q field; use the elastic target.";
+        return false;
+    }
+    try {
+        Seis2D::Curvilinear::validateImportedMaterialExtent(p, true);
+    } catch (const std::exception &e) {
+        error = e.what();
+        return false; // A Vp/density-only acoustic grid cannot synthesize elastic Vs.
+    }
     if (p.nx < 16 || p.nz < 16 || p.nx > 16384 || p.nz > 16384) {
         error = "Elastic target dimensions must be 16..16384.";
         return false;

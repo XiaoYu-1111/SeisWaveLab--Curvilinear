@@ -9,6 +9,11 @@
 namespace SeisWave::Ui {
 using namespace Seis2D::Curvilinear;
 using Seis3D::Curvilinear::Ui::FunctionRole3D;
+struct TerrainEditorState2D {
+    int preset{-1}, resampledNx{};
+    double resampledSpacing{};
+    SurfaceSamples source;
+};
 struct ModelEditor2D {
     Parameters &staged;
     std::array<char, 2048> &surfacePath;
@@ -41,6 +46,16 @@ struct ModelEditor2D {
     ModelEditor2D(Parameters &p, std::array<char, 2048> &path, std::string &e, std::string &state,
                   bool pressure = false)
         : staged(p), surfacePath(path), error(e), status(state), acoustic(pressure) {}
+    TerrainEditorState2D terrainState() const {
+        return {terrainPreset, terrainResampledNx, terrainResampledSpacing, terrainPresetSource};
+    }
+    void restoreTerrainState(const TerrainEditorState2D &state) {
+        terrainPreset = state.preset;
+        terrainResampledNx = state.resampledNx;
+        terrainResampledSpacing = state.resampledSpacing;
+        terrainPresetSource = state.source;
+        updateTerrainPreview();
+    }
     void updateTerrainPreview() {
         terrainPreviewX.clear();
         terrainPreviewZ.clear();
@@ -56,6 +71,8 @@ struct ModelEditor2D {
         }
     }
     bool syncTerrainPreset() {
+        if (staged.useImportedMaterial)
+            return true; // Air-mask terrain belongs to the material grid, not a cached preset.
         if (terrainPreset < 0 || !staged.importedSurface)
             return true;
         try {
@@ -195,6 +212,10 @@ struct ModelEditor2D {
         return true;
     }
     void modelDialogs() {
+        if (staged.useImportedMaterial) {
+            openLayers = openTerrain = false;
+            return;
+        }
         const char *layersTitle =
             editorLabel("Layered material editor###2DLayerEditor", "分层介质编辑###2DLayerEditor");
         if (openLayers) {

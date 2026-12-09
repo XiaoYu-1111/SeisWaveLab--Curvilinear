@@ -12,6 +12,7 @@ Arrays metadata(const Simulation &s, bool snapshot) {
     const auto &o = s.options();
     const auto &p = o.model;
     Arrays a;
+    if (p.useImportedMaterial) a["ExternalSegyMaterial"] = {1};
     const bool surveySchema = p.autoSurfaceReceivers || p.receiverTargetCount != 0;
     a[snapshot ? "SeisWaveAcousticSnapshotVersion" : "SeisWaveAcousticModelVersion"] = {
         surveySchema                                 ? 5.
@@ -163,7 +164,7 @@ bool readModelVts(const std::filesystem::path &path, Options &destination, std::
             auto t = tag(f);
             if (t == "</FieldData>")
                 break;
-            require(t.starts_with("<DataArray ") && a.size() < 12, "Invalid acoustic metadata.");
+            require(t.starts_with("<DataArray ") && a.size() < 13, "Invalid acoustic metadata.");
             auto name = attribute(t, "Name");
             require(!a.contains(name), "Duplicate acoustic metadata.");
             const auto text = attribute(t, "NumberOfTuples");
@@ -180,6 +181,7 @@ bool readModelVts(const std::filesystem::path &path, Options &destination, std::
                     std::string("Missing acoustic model metadata: ") + name);
             return it->second;
         };
+        require(!a.contains("ExternalSegyMaterial"), "This VTS contains external SEG-Y material fields. Reimport the original Vp / density SEG-Y files; metadata alone cannot restore them.");
         const auto version = integer(array("SeisWaveAcousticModelVersion", 1)[0], 1, 5);
         Options next;
         if (version >= 4) {

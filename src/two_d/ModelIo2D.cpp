@@ -21,6 +21,7 @@ using namespace SeisWave::VtsModel;
 Arrays metadata(const Simulation &s, const ComputeSettings3D &compute) {
     const auto &p = s.parameters();
     Arrays a;
+    if (p.useImportedMaterial) a["ExternalSegyMaterial"] = {1};
     const auto add = [&](const char *name, double value) { a[name] = {value}; };
     const bool pmlSchema=p.absorber!=Absorber::Sponge||p.cpml!=CfsPmlSettings{};
     const bool fp32=p.precision==Precision::Float32;
@@ -181,6 +182,7 @@ bool readModelVts(const std::filesystem::path &path, ModelDocument &document, st
             require(it != arrays.end() && it->second.size() == 1, std::string("Missing model parameter: ") + key);
             return it->second[0];
         };
+        require(!arrays.contains("ExternalSegyMaterial"), "This VTS contains external SEG-Y materials. Reimport the original Vp / Vs / density SEG-Y files; metadata alone cannot restore them.");
         const int version=integer(scalar("SeisWaveModel2DVersion"),1,7);
         ModelDocument next;
         auto &p = next.parameters;

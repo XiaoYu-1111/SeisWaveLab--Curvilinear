@@ -26,7 +26,8 @@ void illustration(ImDrawList *draw, ImVec2 at, ImVec2 size, bool spatial) {
     };
     const auto &theme = palette3D();
     const auto caption = [&](ImVec2 point, ImU32 color, const char *label) {
-        draw->AddText(ImGui::GetFont(), std::clamp(size.y * .055f, 12.f, 20.f), point, color, label);
+        draw->AddText(ImGui::GetFont(), std::clamp(size.y * .055f, 12.f, 20.f), point, color,
+                      label);
     };
     const auto base = ImGui::ColorConvertFloat4ToU32(theme.panel),
                shade = ImGui::ColorConvertFloat4ToU32(mix(theme.panel, theme.input, .65f));
@@ -43,7 +44,8 @@ void illustration(ImDrawList *draw, ImVec2 at, ImVec2 size, bool spatial) {
     };
     if (!spatial) {
         const auto mesh = [&](double x, double z) {
-            return point(.07 + .86 * x, .14 + .76 * z + .075 * std::cos(6.283185 * x) * std::pow(1 - z, 3));
+            return point(.07 + .86 * x,
+                         .14 + .76 * z + .075 * std::cos(6.283185 * x) * std::pow(1 - z, 3));
         };
         for (int k = 0; k <= rows; ++k)
             curve(mesh, false, double(k) / rows, ink(k % 8 ? .16f : .34f));
@@ -58,10 +60,10 @@ void illustration(ImDrawList *draw, ImVec2 at, ImVec2 size, bool spatial) {
         caption(point(.075, .025), ink(.8f), "X-Z  /  P-SV");
     } else {
         const auto project = [&](double x, double y, double z) {
-            return point(
-                .08 + .59 * x + .25 * y,
-                .12 + .17 * y +
-                    .65 * (z + .075 * std::cos(6.283185 * x) * std::cos(6.283185 * y) * std::pow(1 - z, 3)));
+            return point(.08 + .59 * x + .25 * y,
+                         .12 + .17 * y +
+                             .65 * (z + .075 * std::cos(6.283185 * x) * std::cos(6.283185 * y) *
+                                            std::pow(1 - z, 3)));
         };
         // Two orthogonal interior sections and a dense terrain-following surface.
         for (int section = 0; section < 2; ++section) {
@@ -104,8 +106,8 @@ void flowingWave(ImDrawList *draw, ImVec2 at, ImVec2 size, double phase) {
             const double envelope = .25 + .75 * std::pow(std::sin(3.141592653589793 * x), 2);
             const double ripple = std::sin(x * 8 + phase * .7 + layer) * .15;
             curve[i] = {at.x + static_cast<float>(x) * size.x,
-                        at.y + size.y * (.5f + static_cast<float>(traveling * envelope * .24 + ripple * .3 +
-                                                                  layer * .025))};
+                        at.y + size.y * (.5f + static_cast<float>(traveling * envelope * .24 +
+                                                                  ripple * .3 + layer * .025))};
         }
         draw->AddPolyline(
             curve.data(), 257,
@@ -117,7 +119,8 @@ void flowingWave(ImDrawList *draw, ImVec2 at, ImVec2 size, double phase) {
 }
 void workflowStrip() {
     const char *en[]{"01  MODEL", "02  SURVEY", "03  SOLVE", "04  EXPLORE", "05  EXPORT"};
-    const char *zh[]{"01  曲面建模", "02  震源与接收", "03  并行求解", "04  波场与记录", "05  数据导出"};
+    const char *zh[]{"01  曲面建模", "02  震源与接收", "03  并行求解", "04  波场与记录",
+                     "05  数据导出"};
     if (ImGui::BeginTable("##homeWorkflow", 5, ImGuiTableFlags_SizingStretchSame)) {
         for (int i = 0; i < 5; ++i) {
             ImGui::TableNextColumn();
@@ -178,13 +181,14 @@ Route runHomeScreen(bool smoke, int choice) {
         const bool compact = vp->Size.y < 760;
         ImGui::SetNextWindowPos(vp->Pos);
         ImGui::SetNextWindowSize(vp->Size);
-        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {compact ? 16.f : 28.f, compact ? 12.f : 22.f});
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
+                            {compact ? 16.f : 28.f, compact ? 12.f : 22.f});
         ImGui::Begin("Home###RootHome", nullptr,
                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
                          ImGuiWindowFlags_NoSavedSettings);
         ImGui::TextColored(palette3D().accent, "SEISWAVE LAB");
         ImGui::SameLine();
-        ImGui::TextDisabled("CURVILINEAR v%s",applicationVersion());
+        ImGui::TextDisabled("CURVILINEAR v%s", applicationVersion());
         ImGui::SameLine(std::max(360.f, ImGui::GetWindowWidth() - 424));
         int language = language3D();
         ImGui::SetNextItemWidth(140);
@@ -212,9 +216,9 @@ Route runHomeScreen(bool smoke, int choice) {
         ImGui::PushFont(nullptr, compact ? 28.f : 36.f);
         ImGui::TextUnformatted(l("Curved-surface seismic wave simulation", "曲面地震波场模拟"));
         ImGui::PopFont();
-        ImGui::TextWrapped("%s",
-                           l("Surface-fitted grids. Elastic wave propagation. Two dimensions to explore.",
-                             "地表贴体网格 · 弹性波传播 · 二维剖面与三维空间"));
+        ImGui::TextWrapped(
+            "%s", l("2D elastic modeling for irregular terrain, with a separate 3D workspace.",
+                    "以二维弹性波正演为主要流程 · 起伏地表 · 三维独立工作区"));
         if (!compact) {
             ImGui::Spacing();
             workflowStrip();
@@ -237,46 +241,54 @@ Route runHomeScreen(bool smoke, int choice) {
                     ImGui::ColorConvertFloat4ToU32(functionColor3D(role)));
                 ImGui::PushFont(nullptr, compact ? 25.f : 30.f);
                 ImGui::TextColored(functionColor3D(role), "%s",
-                                   dimension ? l("3D  Curved volume", "3D  曲面体网格")
-                                             : l("2D  Curved section", "2D  曲面剖面"));
+                                   dimension ? l("3D  Elastic volume", "3D  三维弹性正演")
+                                             : l("2D  Elastic section", "2D  二维弹性正演"));
                 ImGui::PopFont();
                 ImGui::TextUnformatted(
-                    dimension ? l("X-Y-Z | Elastic waves | 9 fields", "X–Y–Z 空间 · 弹性波 · 九场求解")
-                              : l("X-Z | Plane strain | P-SV, 5 fields", "X–Z 平面应变 · P–SV · 五场求解"));
+                    dimension
+                        ? l("X-Y-Z | Three-component receivers", "X–Y–Z 空间 · 三分量接收记录")
+                        : l("Primary workspace | P-SV | Vx / Vz", "主工作区 · P–SV · Vx / Vz"));
                 const auto at = ImGui::GetCursorScreenPos();
                 const ImVec2 size{
                     ImGui::GetContentRegionAvail().x,
-                    std::max(90.f, ImGui::GetContentRegionAvail().y -
-                                       (compact ? (interfaceFontSize() > 22 ? 104.f : 152.f) : 206.f))};
+                    std::max(90.f,
+                             ImGui::GetContentRegionAvail().y -
+                                 (compact ? (interfaceFontSize() > 22 ? 104.f : 152.f) : 206.f))};
                 illustration(ImGui::GetWindowDrawList(), at, size, dimension != 0);
                 if (ImGui::InvisibleButton("##enterIllustration", size))
                     result = dimension ? Route::ThreeD : Route::TwoD;
                 illustrations[dimension] = {ImGui::GetItemRectMin(), ImGui::GetItemRectMax()};
                 if (ImGui::IsItemHovered()) {
                     ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-                    ImGui::SetTooltip("%s", dimension ? l("Enter 3D simulation", "进入三维曲面模拟")
-                                                      : l("Enter 2D simulation", "进入二维曲面模拟"));
+                    ImGui::SetTooltip(
+                        "%s", dimension ? l("Enter 3D simulation", "进入三维曲面模拟")
+                                        : l("Enter 2D elastic modeling", "进入二维弹性正演"));
                 }
-                ImGui::TextDisabled("%s", l("Program-drawn geometry illustration", "程序绘制的曲网格示意"));
+                ImGui::TextDisabled(
+                    "%s", l("Mesh illustration (not a simulation)", "曲网格示意（非模拟结果）"));
                 ImGui::Spacing();
                 if (!compact || interfaceFontSize() <= 22)
                     ImGui::TextWrapped(
-                        "%s", dimension
-                                  ? l("Curved surface mesh, orthogonal slices and a surface receiver array.",
-                                      "起伏地表曲网格、正交波场切片、地表接收面阵与三分量记录。")
-                                  : l("Terrain-following section, layered materials and a two-component "
-                                      "receiver line.",
-                                      "地形贴合剖面、分层介质、震源测线与双分量地震记录。"));
+                        "%s",
+                        dimension
+                            ? l("Curved surface mesh, orthogonal slices and a surface receiver "
+                                "array.",
+                                "起伏地表曲网格、正交波场切片、地表接收面阵与三分量记录。")
+                            : l("Terrain, layered materials or air-mask SEG-Y models, with Vx/Vz "
+                                "receiver records.",
+                                "起伏地表、层状介质或空气掩码 SEG-Y 模型，输出 Vx/Vz 接收记录。"));
                 if (!compact) {
                     ImGui::Spacing();
-                    ImGui::TextDisabled("%s", dimension ? l("Spatial propagation and acquisition geometry",
-                                                            "研究空间传播、波型转换与观测系统")
-                                                        : l("Section-scale experiments and parameter studies",
-                                                            "用于剖面传播机理与参数试验"));
+                    ImGui::TextDisabled(
+                        "%s", dimension ? l("Spatial propagation and acquisition geometry",
+                                            "研究空间传播、波型转换与观测系统")
+                                        : l("Section-scale experiments and parameter studies",
+                                            "用于剖面传播机理与参数试验"));
                 }
-                ImGui::SetCursorPosY(std::max(ImGui::GetCursorPosY(), cardHeight - (compact ? 59.f : 76.f)));
+                ImGui::SetCursorPosY(
+                    std::max(ImGui::GetCursorPosY(), cardHeight - (compact ? 59.f : 76.f)));
                 if (functionButton3D(dimension ? l("Enter 3D simulation", "进入三维曲面模拟")
-                                               : l("Enter 2D simulation", "进入二维曲面模拟"),
+                                               : l("Enter 2D elastic modeling", "进入二维弹性正演"),
                                      role, {-1, compact ? 44.f : 52.f}))
                     result = dimension ? Route::ThreeD : Route::TwoD;
                 buttons[dimension] = {ImGui::GetItemRectMin(), ImGui::GetItemRectMax()};
@@ -290,8 +302,8 @@ Route runHomeScreen(bool smoke, int choice) {
         ImGui::TextColored(functionColor3D(usable ? FunctionRole3D::Run : FunctionRole3D::Display),
                            "CPU / OpenMP  +  CUDA  |  %d %s", usable,
                            l("usable CUDA devices", "个可用 CUDA 设备"));
-        ImGui::TextWrapped("%s",
-                           "XIAO YU  |  C++20 / CUDA / OpenMP / OpenGL / GLFW / Dear ImGui / ImPlot / CMake");
+        ImGui::TextDisabled("%s", l("XIAO YU | SeisWaveLab Curvilinear | Seismic wave modeling",
+                                    "XIAO YU | SeisWaveLab Curvilinear | 地震波场模拟"));
         const ImVec2 flowSize{ImGui::GetContentRegionAvail().x, compact ? 32.f : 58.f};
         flowingWave(ImGui::GetWindowDrawList(), ImGui::GetCursorScreenPos(), flowSize,
                     animate ? (smoke ? frame * .04 : ImGui::GetTime()) : 0);
@@ -314,14 +326,16 @@ Route runHomeScreen(bool smoke, int choice) {
             int width, height;
             glfwGetFramebufferSize(runtime.window(), &width, &height);
             const int index = frame / 8;
-            if (!capture(outputRoot() / ("screenshots/two-d/home-" + std::to_string(index) + ".ppm"), width,
-                         height))
+            if (!capture(outputRoot() /
+                             ("screenshots/two-d/home-" + std::to_string(index) + ".ppm"),
+                         width, height))
                 throw std::runtime_error("Home capture failed");
             if (!index)
                 capture(outputRoot() / "screenshots/two-d/home.ppm", width, height);
             if (index == 5) {
-                std::cout << "Home layout PASS: left curved 2D, right curved 3D; 6 bilingual layouts, "
-                             "visible entry controls\n";
+                std::cout
+                    << "Home layout PASS: left curved 2D, right curved 3D; 6 bilingual layouts, "
+                       "visible entry controls\n";
                 // Also check the enlarged-font layout and changing footer frames.
             }
         }

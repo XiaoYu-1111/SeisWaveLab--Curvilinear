@@ -1,6 +1,7 @@
 #pragma once
 #include "AcousticKernel2D.hpp"
 #include "Seis2D/CurvilinearSolver2D.hpp"
+#include "Seis2D/SegyMaterialImport2D.hpp"
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -73,6 +74,7 @@ inline Mesh mesh(const ModelSettings &o) {
         return std::isfinite(v) && v > 0 && std::isfinite(d) && d > 0;
     };
     require(validMaterial(p.vp, p.density), "Invalid acoustic Vp/density.");
+    validateImportedMaterialExtent(p, false);
     if (p.layered)
         for (std::size_t j = 0; j < p.layers.size(); ++j) {
             const auto &l = p.layers[j];
@@ -143,7 +145,11 @@ inline Mesh mesh(const ModelSettings &o) {
             g.x[q] = (i - g.pad) * p.spacing;
             g.z[q] = eta + surface[i] * fade;
             double vp = p.vp, rho = p.density, depth = 0;
-            if (p.layered)
+            if (p.useImportedMaterial) {
+                const auto material = sampleImportedMaterial(*p.importedMaterial, g.x[q], g.z[q]);
+                vp = material[0];
+                rho = material[2];
+            } else if (p.layered)
                 for (std::size_t l = 0; l < p.layers.size(); ++l) {
                     depth += p.layers[l].thickness;
                     if (l + 1 == p.layers.size() || eta < depth) {

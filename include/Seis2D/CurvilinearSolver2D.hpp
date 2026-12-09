@@ -33,6 +33,7 @@ struct ImportedMaterialGrid {
     int nx{}, nz{};
     double x0{}, z0{}, dx{}, dz{};
     std::string sourceVp, sourceVs, sourceDensity;
+    bool sourceDensityInGPerCm3{true}; // Original file units; density[] is always kg/m3.
     std::vector<float> vp, vs, density;
     // First solid sample depth for each X trace, in the same coordinate system as z0.
     std::vector<float> surfaceDepth;
