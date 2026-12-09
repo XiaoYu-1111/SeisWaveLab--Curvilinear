@@ -1,6 +1,7 @@
 """Check the standalone source/documentation package without creating outputs."""
 from pathlib import Path
 import json
+import hashlib
 import re
 from urllib.parse import unquote
 
@@ -24,8 +25,25 @@ settings=json.loads((ROOT/'CMakeSettings.json').read_text(encoding='utf-8'))
 for setting in settings['configurations']:
     if setting['buildRoot']!='${projectDir}\\..\\out\\build\\${name}':errors.append('VS build path is not external')
 
+# Only these previously curated input fixtures are allowed; generated SEG-Y
+# exports elsewhere remain errors. Verify bytes to detect accidental overwrite.
+fixture_paths={
+    'docs/data/model_import/synthetic_1m/理论模型_纵波速度.sgy',
+    'docs/data/model_import/synthetic_1m/理论模型_横波速度.sgy',
+    'docs/data/model_import/synthetic_1m/理论模型_密度.sgy',
+}
+fixture_manifest=json.loads((ROOT/'docs/data/model_import/测试输入校验.json').read_text(encoding='utf-8'))
+fixtures={row['path']:row for row in fixture_manifest['files']}
+if set(fixtures)!=fixture_paths:errors.append('Synthetic SEG-Y fixture allowlist mismatch')
+for relative in fixture_paths:
+    path=ROOT/relative
+    row=fixtures.get(relative,{})
+    if not path.is_file() or path.stat().st_size!=row.get('bytes') or hashlib.sha256(path.read_bytes()).hexdigest()!=row.get('sha256'):
+        errors.append(f'Synthetic input fixture missing or changed: {relative}')
+
 for path in ROOT.rglob('*'):
     if '.git' in path.relative_to(ROOT).parts:continue
+    if path.relative_to(ROOT).as_posix() in fixture_paths:continue
     if path==ROOT/'resources/examples/terrain3d/surface_grid_400x288_h25m.vts':continue  # Curated original default DEM, not a generated solver export.
     if path.is_file() and (path.suffix.lower() in {'.exe','.dll','.lib','.pdb','.obj','.ppm','.vts','.sgy','.segy','.zip','.pyc'} or path.name=='CMakeCache.txt'):
         errors.append(f'Generated file in repository: {path.relative_to(ROOT)}')

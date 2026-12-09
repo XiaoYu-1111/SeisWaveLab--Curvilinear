@@ -1,0 +1,50 @@
+[
+  {
+    "configuration": "Release",
+    "mode": "--smoke-2d",
+    "exit": 0,
+    "elapsed_seconds": 3.865
+  },
+  {
+    "configuration": "Release",
+    "mode": "--smoke-2d-model",
+    "exit": 0,
+    "elapsed_seconds": 0.822
+  },
+  {
+    "configuration": "Release",
+    "mode": "--smoke-2d-themes",
+    "exit": 0,
+    "elapsed_seconds": 1.021
+  },
+  {
+    "configuration": "Release",
+    "mode": "--smoke-home",
+    "exit": 0,
+    "elapsed_seconds": 0.977
+  },
+  {
+    "configuration": "Release",
+    "mode": "--smoke-router",
+    "exit": 0,
+    "elapsed_seconds": 2.991
+  },
+  {
+    "configuration": "Debug",
+    "mode": "--smoke-home",
+    "exit": 0,
+    "elapsed_seconds": 0.918
+  },
+  {
+    "configuration": "Debug",
+    "mode": "--smoke-2d-model",
+    "exit": 0,
+    "elapsed_seconds": 2.214
+  },
+  {
+    "configuration": "Debug",
+    "mode": "--smoke-2d-themes",
+    "exit": 0,
+    "elapsed_seconds": 1.996
+  }
+]

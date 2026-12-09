@@ -1,0 +1,7 @@
+500x200 direct_cells: 19.4807 ms CPU wave-window stage; color evaluations=12313324
+500x200 cached_paused: 3.0916 ms CPU wave-window stage; color evaluations=0
+500x200 recolor_each_draw: 7.1637 ms CPU wave-window stage; color evaluations=3100000
+1200x600 direct_cells: 14.8895 ms CPU wave-window stage; color evaluations=7440000
+1200x600 cached_paused: 4.6873 ms CPU wave-window stage; color evaluations=0
+1200x600 recolor_each_draw: 7.2713 ms CPU wave-window stage; color evaluations=1877081
+CPU display-stage timings only: excludes simulation and GPU presentation. recolor_each_draw invalidates display colors over a fixed physical frame.

@@ -1,0 +1,50 @@
+[OUTPUT]
+Internal ctest changing into directory: ${WORKSPACE}/out/build/x64-Release
+
+[HANDLER_OUTPUT]
+Test project ${WORKSPACE}/out/build/x64-Release
+
+    Start 45: curvilinear_2d_elastic_ui_upgrade
+    Test #45: curvilinear_2d_elastic_ui_upgrade ...   Passed    1.72 sec
+    Start 45: curvilinear_2d_elastic_ui_upgrade
+    Test #45: curvilinear_2d_elastic_ui_upgrade ...   Passed    1.16 sec
+    Start 45: curvilinear_2d_elastic_ui_upgrade
+    Test #45: curvilinear_2d_elastic_ui_upgrade ...   Passed    1.27 sec
+    Start 45: curvilinear_2d_elastic_ui_upgrade
+    Test #45: curvilinear_2d_elastic_ui_upgrade ...   Passed    1.34 sec
+    Start 45: curvilinear_2d_elastic_ui_upgrade
+    Test #45: curvilinear_2d_elastic_ui_upgrade ...   Passed    1.06 sec
+    Start 45: curvilinear_2d_elastic_ui_upgrade
+    Test #45: curvilinear_2d_elastic_ui_upgrade ...   Passed    0.79 sec
+    Start 45: curvilinear_2d_elastic_ui_upgrade
+    Test #45: curvilinear_2d_elastic_ui_upgrade ...   Passed    1.05 sec
+    Start 45: curvilinear_2d_elastic_ui_upgrade
+    Test #45: curvilinear_2d_elastic_ui_upgrade ...   Passed    1.09 sec
+    Start 45: curvilinear_2d_elastic_ui_upgrade
+    Test #45: curvilinear_2d_elastic_ui_upgrade ...   Passed    0.83 sec
+    Start 45: curvilinear_2d_elastic_ui_upgrade
+1/2 Test #45: curvilinear_2d_elastic_ui_upgrade ...   Passed    0.87 sec
+    Start 48: curvilinear_ui_components
+    Test #48: curvilinear_ui_components ...........   Passed    0.11 sec
+    Start 48: curvilinear_ui_components
+    Test #48: curvilinear_ui_components ...........   Passed    0.01 sec
+    Start 48: curvilinear_ui_components
+    Test #48: curvilinear_ui_components ...........   Passed    0.01 sec
+    Start 48: curvilinear_ui_components
+    Test #48: curvilinear_ui_components ...........   Passed    0.01 sec
+    Start 48: curvilinear_ui_components
+    Test #48: curvilinear_ui_components ...........   Passed    0.01 sec
+    Start 48: curvilinear_ui_components
+    Test #48: curvilinear_ui_components ...........   Passed    0.03 sec
+    Start 48: curvilinear_ui_components
+    Test #48: curvilinear_ui_components ...........   Passed    0.01 sec
+    Start 48: curvilinear_ui_components
+    Test #48: curvilinear_ui_components ...........   Passed    0.01 sec
+    Start 48: curvilinear_ui_components
+    Test #48: curvilinear_ui_components ...........   Passed    0.01 sec
+    Start 48: curvilinear_ui_components
+2/2 Test #48: curvilinear_ui_components ...........   Passed    0.01 sec
+
+100% tests passed, 0 tests failed out of 2
+
+Total Test time (real) =  11.43 sec

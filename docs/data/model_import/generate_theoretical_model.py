@@ -7,7 +7,9 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-OUT = Path(__file__).resolve().parent / "synthetic_1m"
+# Keep newly generated files outside the source repository. The sibling
+# synthetic_1m directory contains curated, versioned input fixtures only.
+OUT = Path(__file__).resolve().parents[3].parent / "out" / "model_import" / "synthetic_1m"
 OUT.mkdir(parents=True, exist_ok=True)
 NX, NZ, DX, DZ = 1001, 601, 1.0, 1.0
 X = np.arange(NX, dtype=np.float64) * DX

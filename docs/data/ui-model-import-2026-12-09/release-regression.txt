@@ -1,0 +1,55 @@
+[OUTPUT]
+Internal ctest changing into directory: ${WORKSPACE}/out/build/x64-Release
+
+[HANDLER_OUTPUT]
+Test project ${WORKSPACE}/out/build/x64-Release
+
+      Start  3: curvilinear_2d_acoustic_ui
+ 1/21 Test  #3: curvilinear_2d_acoustic_ui ............   Passed    6.13 sec
+      Start  4: curvilinear_2d_module_isolation
+ 2/21 Test  #4: curvilinear_2d_module_isolation .......   Passed    0.24 sec
+      Start 10: curvilinear_2d_gsls_attenuation
+ 3/21 Test #10: curvilinear_2d_gsls_attenuation .......   Passed    2.20 sec
+      Start 12: curvilinear_background_publication
+ 4/21 Test #12: curvilinear_background_publication ....   Passed    1.80 sec
+      Start 17: curvilinear_2d_model_io_sampling
+ 5/21 Test #17: curvilinear_2d_model_io_sampling ......   Passed    1.99 sec
+      Start 19: seismic_record_segy
+ 6/21 Test #19: seismic_record_segy ...................   Passed    0.45 sec
+      Start 20: curvilinear_2d_physics_and_backends
+ 7/21 Test #20: curvilinear_2d_physics_and_backends ...   Passed    3.04 sec
+      Start 35: curvilinear_2d_cfs_pml
+ 8/21 Test #35: curvilinear_2d_cfs_pml ................   Passed   31.24 sec
+      Start 36: curvilinear_2d_external_absorber
+ 9/21 Test #36: curvilinear_2d_external_absorber ......   Passed   32.77 sec
+      Start 38: curvilinear_2d_cfs_pml_ui
+10/21 Test #38: curvilinear_2d_cfs_pml_ui .............   Passed   21.28 sec
+      Start 39: curvilinear_2d_absorber_display
+11/21 Test #39: curvilinear_2d_absorber_display .......   Passed    9.90 sec
+      Start 40: curvilinear_2d_workflow_upgrade
+12/21 Test #40: curvilinear_2d_workflow_upgrade .......   Passed    0.90 sec
+      Start 41: curvilinear_2d_surface_survey
+13/21 Test #41: curvilinear_2d_surface_survey .........   Passed   21.28 sec
+      Start 42: curvilinear_2d_precision
+14/21 Test #42: curvilinear_2d_precision ..............   Passed  121.39 sec
+      Start 43: curvilinear_2d_precision_ui
+15/21 Test #43: curvilinear_2d_precision_ui ...........   Passed    1.08 sec
+      Start 44: curvilinear_2d_segy_air_mask
+16/21 Test #44: curvilinear_2d_segy_air_mask ..........   Passed    0.84 sec
+      Start 45: curvilinear_2d_elastic_ui_upgrade
+17/21 Test #45: curvilinear_2d_elastic_ui_upgrade .....   Passed    1.08 sec
+      Start 46: curvilinear_2d_async_frame_cache
+18/21 Test #46: curvilinear_2d_async_frame_cache ......   Passed    0.12 sec
+      Start 47: curvilinear_2d_source_picking
+19/21 Test #47: curvilinear_2d_source_picking .........   Passed    0.09 sec
+      Start 48: curvilinear_ui_components
+20/21 Test #48: curvilinear_ui_components .............   Passed    0.09 sec
+      Start 49: curvilinear_2d_async_initialization
+21/21 Test #49: curvilinear_2d_async_initialization ...   Passed    0.16 sec
+
+100% tests passed, 0 tests failed out of 21
+
+Label Time Summary:
+numerical    = 121.39 sec*proc (1 test)
+
+Total Test time (real) = 258.09 sec

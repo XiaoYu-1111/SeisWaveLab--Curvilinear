@@ -23,8 +23,8 @@ TOKEN = re.compile(r'(!?)\[([^\]]*)\]\(([^)]+)\)')
 CODE = re.compile(r'(```[\s\S]*?```|`[^`\n]*`)')
 def references(text):
     return TOKEN.findall(CODE.sub('',text))
-TITLE = 'SeisWave Lab：曲网格二维与三维弹性波模拟的理论、实现与应用'
-UPDATED = '2026-10-31'
+TITLE = 'SeisWave Lab：二维曲网格弹性波模拟项目手册'
+UPDATED = '2026-12-09'
 CAPTURE_DATE = '2026-10-27'
 
 def digest(path):
@@ -77,7 +77,7 @@ def main():
             pixels=im.convert('RGB').tobytes()
         row.update(png=png.name,sha256=digest(png),pixel_sha256=hashlib.sha256(pixels).hexdigest())
         shutil.copy2(png,DOCS/'images'/png.name)
-    metadata=dict(version=project_version(),date=UPDATED,recorded_three_d_capture_date=CAPTURE_DATE,recorded_two_d_capture_date=CAPTURE_DATE,theme='Red Yellow Orange',pixel_processing='Fresh full-window native framebuffer captures; lossless PNG; no crop, resize or recolor',captures=rows)
+    metadata=dict(version=project_version(),date=UPDATED,recorded_three_d_capture_date=CAPTURE_DATE,recorded_two_d_capture_date=CAPTURE_DATE,theme='Red Yellow Orange',pixel_processing='Historical full-window native framebuffer captures; original capture dates retained; lossless PNG; no crop, resize or recolor',captures=rows)
     shutil.copy2(SHOTS/'dispersion-comparison.png',DOCS/'images/dispersion-comparison.png')
 
     selected_docs={p.name for p in (ROOT/'docs').glob('*.md') if p.name!='README.md'}

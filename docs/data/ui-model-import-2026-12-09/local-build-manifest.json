@@ -1,0 +1,25 @@
+{
+  "date": "2026-12-09",
+  "executables": [
+    {
+      "configuration": "Release",
+      "path": "${WORKSPACE}/out/bin/Release/SeisWaveLab_Curvilinear.exe",
+      "bytes": 5402112,
+      "sha256": "92be22d4fce33c7ae6cfc209f14bf01e18252991520f7183eb0d691d1817be9f"
+    },
+    {
+      "configuration": "Debug",
+      "path": "${WORKSPACE}/out/bin/Debug/SeisWaveLab_Curvilinear.exe",
+      "bytes": 13196288,
+      "sha256": "6e50d3b5b8b998115b2e1a559be60b64d32fe1434dc2347ea91d5ba6f8489627"
+    }
+  ],
+  "validation": {
+    "release_numerical_io_regression": "21 passed",
+    "release_final_ui": "11 passed",
+    "debug_final_ui": "10 passed",
+    "additional_ui_smoke_modes": "8 passed",
+    "long_cpml_reflection_audit": "not run"
+  },
+  "purpose": "Local verified executables only; these binaries are not uploaded by this documentation update."
+}

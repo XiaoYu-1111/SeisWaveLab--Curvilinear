@@ -1,0 +1,20 @@
+{
+  "purpose": "Curated synthetic SEG-Y input fixtures already tracked in the repository; not solver outputs.",
+  "files": [
+    {
+      "path": "docs/data/model_import/synthetic_1m/理论模型_密度.sgy",
+      "sha256": "98f0d1943dad290c10828dc27163290c415cc7318e651b9864f98292d527f008",
+      "bytes": 2650244
+    },
+    {
+      "path": "docs/data/model_import/synthetic_1m/理论模型_横波速度.sgy",
+      "sha256": "789906cdef73a7d818e199636784cd94545972798bbb07d56323c454fc37ad9f",
+      "bytes": 2650244
+    },
+    {
+      "path": "docs/data/model_import/synthetic_1m/理论模型_纵波速度.sgy",
+      "sha256": "3ad451a3b35dddfc3f2578dc91ca1e1972bdd5628dcfde22d6431f96801441cb",
+      "bytes": 2650244
+    }
+  ]
+}

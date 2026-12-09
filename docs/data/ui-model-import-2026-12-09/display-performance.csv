@@ -1,0 +1,7 @@
+nx,nz,view_stride_x,view_stride_z,cells,mode,samples,median_cpu_wave_window_ms,vertex_color_evaluations
+500,200,1,1,99301,direct_cells,31,19.4807,12313324
+500,200,1,1,99301,cached_paused,31,3.0916,0
+500,200,1,1,99301,recolor_each_draw,31,7.1637,3100000
+1200,600,3,4,60000,direct_cells,31,14.8895,7440000
+1200,600,3,4,60000,cached_paused,31,4.6873,0
+1200,600,3,4,60000,recolor_each_draw,31,7.2713,1877081

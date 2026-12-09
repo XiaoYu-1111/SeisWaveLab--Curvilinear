@@ -1,0 +1,2 @@
+PASS real model: 4125 x 716; spacing 5
+Paired elastic/acoustic parse and staging wall time: 0.347s; exit=0

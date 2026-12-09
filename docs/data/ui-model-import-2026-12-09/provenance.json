@@ -1,0 +1,85 @@
+{
+  "date": "2026-12-09",
+  "baseline_source_commit": "a1999ee",
+  "source_revision": "fb25d57db614952ef5158ad2423ff96808adae16",
+  "files": [
+    {
+      "file": "release-regression.txt",
+      "source_relative_to_out": "界面优化迭代/release-regression.log",
+      "original_sha256": "5aa525d2247e2b0e54f28871393154538dddc4284f904b64b74ad16f69d346fd",
+      "published_sha256": "350dedca6793d5532c6e311539acb7bd2a434cf9e5d91c715478dd4c2121c5be",
+      "normalization": "UTF-8, LF; trailing whitespace removed; local workspace prefix replaced by ${WORKSPACE}"
+    },
+    {
+      "file": "release-final-ui.txt",
+      "source_relative_to_out": "界面优化迭代/release-final-ui.log",
+      "original_sha256": "a0fb15d982b907739aeaa0f71057e25247ece871beebdb0eb6f96f46af36e904",
+      "published_sha256": "ed8ca93eff1ccccf775aeb39f2188535826722ff30c7edbd389128a6d81e8495",
+      "normalization": "UTF-8, LF; trailing whitespace removed; local workspace prefix replaced by ${WORKSPACE}"
+    },
+    {
+      "file": "debug-final-ui.txt",
+      "source_relative_to_out": "界面优化迭代/debug-final-ui.log",
+      "original_sha256": "b299de4a99427bf8963fe0fafbaa4de8955048bc3e8e8cfa4721f63aae201709",
+      "published_sha256": "8806347b551b97e0f2d2754286a6f99bc70d83cefed64a2e98a8969d46e38999",
+      "normalization": "UTF-8, LF; trailing whitespace removed; local workspace prefix replaced by ${WORKSPACE}"
+    },
+    {
+      "file": "debug-slow-recheck.txt",
+      "source_relative_to_out": "界面优化迭代/debug-slow-recheck.log",
+      "original_sha256": "b690cdd469282f5fe4a71b8cbd71a171af111fae12c07cbbebbf7218127d7261",
+      "published_sha256": "c763f3b043b2bb90ad426917875b6fbafc96ea71624fbaf812afebf92d6ac3cf",
+      "normalization": "UTF-8, LF; trailing whitespace removed; local workspace prefix replaced by ${WORKSPACE}"
+    },
+    {
+      "file": "display-stability.txt",
+      "source_relative_to_out": "界面优化迭代/color-cache-stability.log",
+      "original_sha256": "907f2151a10c75094c566be2bd397221b8e5d54f57a5526b18bd089cde9e14c5",
+      "published_sha256": "e590703b466531b60968031f19bc6b93ce5ee608d16a0dff7b6fbae3c871b29b",
+      "normalization": "UTF-8, LF; trailing whitespace removed; local workspace prefix replaced by ${WORKSPACE}"
+    },
+    {
+      "file": "display-performance.csv",
+      "source_relative_to_out": "validation/elastic-display-performance.csv",
+      "original_sha256": "af8280bb2a7bd24d81d46c3d45a7c9eb3c8bb57aa93c8d12fd2cc27588d29b9c",
+      "published_sha256": "af8280bb2a7bd24d81d46c3d45a7c9eb3c8bb57aa93c8d12fd2cc27588d29b9c",
+      "normalization": "UTF-8, LF; trailing whitespace removed; local workspace prefix replaced by ${WORKSPACE}"
+    },
+    {
+      "file": "display-environment.txt",
+      "source_relative_to_out": "界面优化迭代/绘图性能环境.txt",
+      "original_sha256": "531c004d0f354130803e150630c2367f434999bfbfc0efdf0a9c3d7ff32db5dc",
+      "published_sha256": "531c004d0f354130803e150630c2367f434999bfbfc0efdf0a9c3d7ff32db5dc",
+      "normalization": "UTF-8, LF; trailing whitespace removed; local workspace prefix replaced by ${WORKSPACE}"
+    },
+    {
+      "file": "display-run.txt",
+      "source_relative_to_out": "界面优化迭代/绘图性能实测.log",
+      "original_sha256": "9412fe879e6f256d6bccae7ca597f4c9c5f2b20c1768c3070c74399d77f24ffc",
+      "published_sha256": "9412fe879e6f256d6bccae7ca597f4c9c5f2b20c1768c3070c74399d77f24ffc",
+      "normalization": "UTF-8, LF; trailing whitespace removed; local workspace prefix replaced by ${WORKSPACE}"
+    },
+    {
+      "file": "real-model-import.txt",
+      "source_relative_to_out": "界面优化迭代/真实SEG-Y复核.log",
+      "original_sha256": "9bc6da398071dd078ca9dcd821ccaba1a29596faec4337e978920d0843ff1538",
+      "published_sha256": "9bc6da398071dd078ca9dcd821ccaba1a29596faec4337e978920d0843ff1538",
+      "normalization": "UTF-8, LF; trailing whitespace removed; local workspace prefix replaced by ${WORKSPACE}"
+    },
+    {
+      "file": "ui-smoke-results.json",
+      "source_relative_to_out": "界面优化迭代/最终界面检查/results.json",
+      "original_sha256": "c66512734afd3892425e64968d2e3f5abfbe4827d084455430e54624ab5cbd2a",
+      "published_sha256": "1305db8d9fe6563adfa275ce5d97f56f30b085514fc64ae8ecabe9a3a2a6adef",
+      "normalization": "UTF-8, LF; trailing whitespace removed; local workspace prefix replaced by ${WORKSPACE}"
+    },
+    {
+      "file": "ui-upgrade-checks.txt",
+      "source_relative_to_out": "validation/elastic-ui-upgrade/validation.txt",
+      "original_sha256": "c5ee56b93c8bf8cbf74e5b84c8cbbea307def39997c482b499c31ef7ee095d89",
+      "published_sha256": "c5ee56b93c8bf8cbf74e5b84c8cbbea307def39997c482b499c31ef7ee095d89",
+      "normalization": "UTF-8, LF; trailing whitespace removed; local workspace prefix replaced by ${WORKSPACE}"
+    }
+  ],
+  "source_commit_url": "https://github.com/XiaoYu-1111/SeisWaveLab--Curvilinear/commit/fb25d57db614952ef5158ad2423ff96808adae16"
+}

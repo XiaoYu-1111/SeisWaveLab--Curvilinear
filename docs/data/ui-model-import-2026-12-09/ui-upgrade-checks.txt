@@ -1,0 +1,9 @@
+PASS malformed drafts: INT_MIN/MAX dimensions, excessive step/receiver/mechanism counts render safely and retain active results
+PASS async UI: empty startup, pending render, cancellation, failed rebuild retain records; apply+step/run commit correctly
+PASS quoted Unicode SEG-Y record roundtrip / CSV / VTS export folders, blank path rejection, raw session isolation
+PASS color cache: exact vertex colors, paused reuse and raster-equivalent pixels across gain, palettes, property, component, model/wave visibility and external absorber tint
+PASS actual viewport culling: 3000 -> 1200 cells, unchanged physical fields/traces and display strides
+PASS: kg/m3 source units / independent imported draft / failed rebuild retains records & timing / undo / Ctrl-Alt-Super guards / 5 registered categories / 6 locale-theme-font-size layouts
+PASS: elastic module navigation restores internal/external source drafts, source paths, spacing, density units and reimport semantics
+PASS: internal terrain preset identity, original samples and resize linkage survive external-model switches and module navigation
+PASS: unsupported external-Q model import is gated without changing the viscoelastic draft

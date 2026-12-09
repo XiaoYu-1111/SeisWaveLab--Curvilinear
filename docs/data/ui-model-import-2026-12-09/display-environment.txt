@@ -1,0 +1,3 @@
+CPU: 13th Gen Intel(R) Core(TM) i9-13900HX
+Release / FP32 model and fields / 1600x1000 window / 31 samples after 5 warmups per mode
+Metric: median CPU time inside Workbench::wavefield; excludes simulation and GPU presentation.

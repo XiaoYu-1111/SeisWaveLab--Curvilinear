@@ -1,0 +1,14 @@
+[OUTPUT]
+Internal ctest changing into directory: ${WORKSPACE}/out/build/x64-Debug
+
+[HANDLER_OUTPUT]
+Test project ${WORKSPACE}/out/build/x64-Debug
+
+    Start  3: curvilinear_2d_acoustic_ui
+1/2 Test  #3: curvilinear_2d_acoustic_ui .......   Passed   20.17 sec
+    Start 38: curvilinear_2d_cfs_pml_ui
+2/2 Test #38: curvilinear_2d_cfs_pml_ui ........   Passed   67.83 sec
+
+100% tests passed, 0 tests failed out of 2
+
+Total Test time (real) =  88.00 sec
