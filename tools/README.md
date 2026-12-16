@@ -1,4 +1,10 @@
-# 维护与文档工具
+# 维护、验证与实验工具
+
+[文档导航](../docs/README.md) · [构建指南](../docs/构建指南.md) · [性能基准](../benchmarks/README.md)
+
+从仓库根目录执行。优先用 `python -B` 避免在源码中生成缓存。完整实验输出位于外层 `../out`。带 `--publish` 的工具可能更新仓库内的图件和验证材料，运行前核对目标目录。
+
+## 声学与成像报告
 
 `python -B tools/report_acoustic_cpml.py --publish`：从原生六组参考域对照生成CPML吸收报告图、CSV和验证日志；仅通过完整验收才发布。方法和边界见[声学CPML](../docs/二维声学CPML.md)。
 
@@ -6,14 +12,20 @@
 
 `report_rtm_validation.py`读取外层`out/validation/rtm-2d`的原生验证导出，绘制真实/背景速度、RTM和照明；`--publish`将审阅图件、完整窗口截图和数值日志更新到[二维RTM说明](../docs/二维逆时偏移.md)所用资源，完整模拟数组仍留在out。
 
-从 Git 仓库根目录运行。所有工具的默认输出均为仓库外的 `../out`，请使用 `python -B` 避免产生仓库内 Python 缓存。Python 分析及文档依赖由 `requirements.txt` 列出；C++ 模拟器不依赖这些分析包。
+## 定向实验与维护命令
+
+下表前四项为本地开发版的初至研究工具，需先检查对应脚本与目标。详细配置见[水平夹层初至实验](../docs/水平夹层初至实验.md)。其余命令按实际构建和输入数据选择。
 
 | 命令/脚本 | 用途与输出 |
 | --- | --- |
+| `python -B tools/analyze_first_arrival_round.py --root ../out/research/first-arrival-layer-study/ROUND --dpi 600` | 审计20算例原始SHA256、记录、波场；按厚度/速度输出gray记录及统一coolwarm/detail_symlog波场、初至指标与报告。弱窗剔除，AGC仅展示；`--resume-figures`续绘已核验图对 |
+| `python -B tools/prepare_first_arrival_round.py --root ../out/research/first-arrival-layer-study/round_NAME` | 准备首轮2m、16组规范编号模型及4个资格配置；输出统一turbo色阶的模型单图/总览、600dpi PNG/PDF、索引及图件浏览页，不启动正演；`--redraw`仅重绘 |
+| `python -B tools/predict_first_arrival_runtime.py --root ../out/research/first-arrival-layer-study/SESSION` | 根据已完成同规模主模型实测步速，预测逐模型耗时与队列剩余时间；输出Markdown/CSV/JSON，不启动正演，参考范围为工程余量 |
+| `python -B tools/run_first_arrival_batch.py prepare --root ../out/research/first-arrival-layer-study/SESSION` | 准备地表接收、20 m源深、30 Hz爆炸矩源的初至夹层实验；`run`依次执行4组资格数据及7组10 km先导。配置、预算、NPY/SEG-Y和精度解释见[初至实验](../docs/水平夹层初至实验.md) |
 | `python -B tools/publish_module_ui.py` | 完成声学/RTM界面与模块隔离验收后，无损发布十八张完整窗口截图及隔离/声学交互日志，记录尺寸、主题和SHA-256；见[模块组织](../docs/二维模块架构.md) |
 | `python -B tools/review_loess_pilot.py --root <已有先导目录> --output <外层out下的检查目录>` | 核查完成标志、原始记录、快照/探针和SHA-256，输出600 dpi PNG/PDF及检查报告；模型turbo、记录gray、波场coolwarm+detail_symlog。不启动模拟 |
 | `python -B tools/run_loess_pilot.py --prepare --root ../out/research/loess-apparent-attenuation/SESSION` | 准备黄土沟谷先导配置和源码摘要；加独立的`--run`步骤启动有限验收/14组先导队列，详见[先导实现](../docs/黄土地表衰减试验.md) |
-| `./tools/clean_release_executables.ps1`，确认范围后加 `-Apply` | 预览/清理Release目录已识别的开发EXE，保留6个运行/实验程序、依赖和数据；SHA-256清单在外层out/maintenance；日常构建可用x64-Release-runtime |
+| `./tools/clean_release_executables.ps1`，确认范围后加 `-Apply` | 预览/清理Release目录已识别的开发EXE，按固定清单保留 6 个程序。清理依据为目标名，可能包括刚编译的开发工具，执行前核对预览；SHA-256清单在外层out/maintenance；日常构建可用x64-Release-runtime |
 | `python -B tools/check_repository.py` | 只读检查文档本地链接、必需源资源、外部构建预设和误放的生成文件 |
 | `python -B tools/organize_outputs.py` | 预览外层 out 中原始 PPM 截图；加 `--apply` 压缩归档、逐文件 SHA-256 校验后移除原始帧，保留恢复清单和用户数据校验值 |
 | `python -B tools/package_documentation.py` | 从 docs 正文和发表图片生成离线说明与 GitHub Pages/Hexo 包；输出到 `../out/documentation`、`../out/blog` |

@@ -1,12 +1,10 @@
 # 二维声学：模型波场叠加与CFS-CPML验证
 
-2026-10-31：二维弹性/黏弹性及声学吸收区都可叠加真实波场，保留原浅橙色，新增“边界着色不透明度”（默认0.14）。[操作、截图与验证](二维吸收边界显示.md)。
-
 更新日期：2026-10-30。作用范围为二维声学正演，保留原P1三角形有限元、集总质量与二阶时间递推。弹性/黏弹性核及RTM伴随没有改为本实现。
 
 ## 使用与显示
 
-声学工作区默认“模型＋波场”：Vp默认turbo，压力使用原有双极配色，弱压力处显示模型，强压力处显示波场。W循环压力、模型、叠加；保留X/Z等比例、网格及真实震源/检波点。波场放大后可用Esc还原。
+本页 2026-10-30 的截图使用 Turbo 显示 Vp。后续版本的模型与压力初始色带均为 Coolwarm，见[默认模型与状态](默认模型与状态.md)。按 W 在压力、模型和叠加视图间切换，按 Esc 退出放大视图。
 
 ![模型与压力波场叠加，红黄橙主题完整窗口](images/acoustic/model-wavefield-overlay.png)
 
@@ -94,3 +92,7 @@ python -B tools/publish_module_ui.py
 - Komatitsch、Martin，2007，改进掠入射吸收的非分裂CPML：[DOI](https://doi.org/10.1190/1.2757586)。
 
 本程序依据复拉伸与压力弱形式自行实现递归滤波，没有移植上述软件源码。实现入口：[滤波与外扩状态](../src/two_d/acoustic/AcousticCpml2D.hpp)、[模型组装](../src/two_d/acoustic/AcousticModel2D.hpp)、[CPU递推](../src/two_d/acoustic/AcousticKernel2D.hpp)、[CUDA递推](../src/two_d/acoustic/AcousticCuda2D.cu)、[原生验收](../src/two_d/acoustic/AcousticCpmlValidation2D.cpp)、[报告脚本](../tools/report_acoustic_cpml.py)。
+
+---
+
+[文档导航](README.md) · [二维CFS-PML](二维CFS-PML.md)

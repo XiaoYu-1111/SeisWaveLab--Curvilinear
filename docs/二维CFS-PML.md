@@ -3,8 +3,6 @@
 范围说明（2026-12-09核对）：正文试验参数、误差与最小schema分支保持原日期口径；后续采集等功能可能提升输出schema，当前文件兼容与外部材料限制见[模型读写](模型与波场读写.md)。
 
 
-2026-10-31：二维弹性/黏弹性及声学吸收区都可叠加真实波场，保留原浅橙色，新增“边界着色不透明度”（默认0.14）。[操作、截图与验证](二维吸收边界显示.md)。
-
 更新：2026-10-27。二维 CPU/OpenMP 与 CUDA 增加计算坐标 CFS-PML，采用辅助微分方程（ADE）随四阶段推进积分。可与现有 Qp/Qs GSLS 联用；三维仍使用海绵。新建或恢复默认的二维弹性/黏弹性工作台使用外扩 CFS-PML；数值 API 默认仍为海绵，旧模型保留保存的吸收配置。
 
 ## 使用
@@ -110,3 +108,7 @@ python -B tools/analyze_cpml_validation.py
 1. Martin, R., Komatitsch, D., Gedney, S. D., & Bruthiaux, E. (2010). *A High-Order Time and Space Formulation of the Unsplit Perfectly Matched Layer for the Seismic Wave Equation Using Auxiliary Differential Equations (ADE-PML).* [作者原文 PDF](https://specfem.org/komatitsch.free.fr/published_papers/CMES_ADE_PML_2010.pdf)。
 2. [SEISMIC_CPML 官方说明](https://specfem.org/komatitsch.free.fr/README_seismic_cpml.html)：包含 C-PML/ADE-PML 与黏弹性扩展的文献和参考程序。
 3. 仓库已有 [CGFD3D 曲网格源码](../third_party/cgfd3d_reference/sv_curv_col_el_iso.c)：用于核对计算方向 CFS-PML 与自由表面处理；许可见 [第三方说明](../THIRD_PARTY_NOTICES.md)。
+
+---
+
+[文档导航](README.md) · [二维吸收边界显示](二维吸收边界显示.md)

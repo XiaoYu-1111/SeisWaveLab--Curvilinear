@@ -202,4 +202,4 @@ Notebook 01在道集之后输出15/30 Hz各自的Vz、Vx四模型振幅频谱。
 
 ## Q值模型图
 
-04报告的Qp/Qs四组全域和浅层图使用`out/presentations/03_复现工程/04_Q值实验/build/plot-q-models.py`。它读取四个启用Q工况的VTS及metadata，核验源文件哈希，并按求解器的计算坐标与分层参数重建Q值；全域用真实基准深度Z，浅层显示地表下物理深度，统一plasma 0–200。它不适用于任意其他实验，参数为未标定试验值。输出PNG、PDF和来源JSON，默认写在脚本旁的`q_models`；可用`--output-dir`指定外层out内另一目录。完整命令、数据路径和复现边界见[绘图脚本使用与复现](../../../out/presentations/02_说明文档/绘图脚本使用与复现.md)。
+04报告的Qp/Qs四组全域和浅层图使用`out/presentations/03_复现工程/04_Q值实验/build/plot-q-models.py`。它读取四个启用Q工况的VTS及metadata，核验源文件哈希，并按求解器的计算坐标与分层参数重建Q值；全域用真实基准深度Z，浅层显示地表下物理深度，统一plasma 0–200。它不适用于任意其他实验，参数为未标定试验值。输出PNG、PDF和来源JSON，默认写在脚本旁的`q_models`；可用`--output-dir`指定外层out内另一目录。完整命令、数据路径和复现边界见本地 `../out/presentations/02_说明文档/绘图脚本使用与复现.md`（相对仓库根目录，未随 Git 分发）。通用绘图配置见[参数与色标说明](参数与色标说明.md)。

@@ -147,3 +147,7 @@ NoData 或范围外位置保持无效，不填成零高程，且拒绝直接导�
 [Rasterio 栅格读取](https://rasterio.readthedocs.io/en/stable/topics/reading.html)、[窗口读取](https://rasterio.readthedocs.io/en/stable/topics/windowed-rw.html)、[GDAL USGSDEM 说明](https://gdal.org/en/stable/drivers/raster/usgsdem.html)、[GDAL USGSDEM 读取器源码](https://github.com/OSGeo/gdal/blob/v3.10.3/frmts/usgsdem/usgsdemdataset.cpp)、[PyProj CRS](https://pyproj4.github.io/pyproj/stable/api/crs/crs.html)、[Matplotlib 矩形选择器](https://matplotlib.org/stable/gallery/widgets/rectangle_selector.html)。本模块的兼容分支是独立 Python 实现，对源记录进行校验，不向用户 DEM 写入修补后的伪投影代码。
 
 VTI / VTS 格式依据：[VTK XML 文件规范](https://docs.vtk.org/en/latest/vtk_file_formats/vtkxml_file_format.html)。
+
+---
+
+[二维地表模型](../../docs/地表模型.md) · [文档导航](../../docs/README.md)

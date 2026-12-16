@@ -140,3 +140,7 @@ python -B tools/report_acoustic_drp.py
 源码：[接口](../include/Seis2D/AcousticSolver2D.hpp)、[独立会话](../src/two_d/acoustic/AcousticDrpForward2D.cpp)、[梯度/转置/阶段](../src/two_d/acoustic/AcousticDrp2D.hpp)、[几何与CPML](../src/two_d/acoustic/AcousticDrpModel2D.hpp)、[CUDA](../src/two_d/acoustic/AcousticDrpCuda2D.cu)、[独立验收](../src/two_d/acoustic/AcousticDrpValidation2D.cpp)、[实验队列](../tools/run_acoustic_drp_suite.py)、[分析绘图](../tools/report_acoustic_drp.py)。
 
 ADE-CFS-PML与多阶段时间推进的实现背景见[Zhang与Shen论文条目](https://digitalcommons.uri.edu/gsofacpubs/479/)。这些文献支持方法背景，不能代替当前实现的独立验收。
+
+---
+
+[文档导航](README.md) · [声学容量与方法](声学容量与方法.md)

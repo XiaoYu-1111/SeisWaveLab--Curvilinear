@@ -34,3 +34,7 @@ out/bin/Release/seis_compute_benchmark.exe --output <外层out下的绝对结果
 运行结果默认保存在外层 `out/benchmarks`。按用户要求发布的最新结果见 [性能对比报告](../docs/性能基准.md)，包括单步耗时图、倍速曲线和 60 轮原始 CSV；文档中的图片、数据与源码版本信息均在仓库内，可随 Git 同步。
 
 明确发布时，从内层仓库执行 `python -B benchmarks/publish.py <已完成的结果目录>`。它校验完成标志、复制已复核图表与数据、改写仓库内相对链接，并记录 SHA-256；运行日志、试跑、EXE 和构建缓存留在外层 out。
+
+---
+
+[性能基准](../docs/性能基准.md) · [二维性能与精度](../docs/二维性能与精度.md) · [文档导航](../docs/README.md)

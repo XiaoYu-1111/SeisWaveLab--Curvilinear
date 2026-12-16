@@ -64,3 +64,7 @@ npx hexo server
 配置、依赖锁文件和重新生成的站点需要共同保留。若线上页面仍是旧版，重新部署并刷新浏览器/CDN 缓存；本地重新生成不会自动更新 GitHub Pages。
 
 参考：[NexT 数学公式设置](https://theme-next.js.org/docs/third-party-services/math-equations)、[Hexo 官方 Markdown-it 渲染器](https://github.com/hexojs/hexo-renderer-markdown-it)、[Markdown-it MathJax SVG 组件](https://github.com/tani/markdown-it-mathjax3)。
+
+---
+
+[文档导航](README.md) · [说明文档维护规范](说明文档维护规范.md)

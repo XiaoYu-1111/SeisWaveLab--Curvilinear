@@ -60,3 +60,7 @@
 `--smoke-default-terrain` 检查实际默认资源部署、400×288 样点保留、默认后端短步计算与 OpenGL 读回；报告及截图在外层 `out/validation/default-terrain`。`curvilinear_3d_model_io_components` 另外检查 513×257 DEM 的模型往返、CPU/CUDA 重建波场一致性和损坏数组拒绝。
 
 `SeisWaveLab_Curvilinear.exe --smoke-terrain [地表.vti 或 地表.vts 的绝对路径]` 执行实际 OpenGL 像素读回，检查全部 14 种共用色带、四个非对称位置、地表方向与关闭开关。图件位于外层 `out/validation/terrain-display`。`seis3d_presentation_validation` 检查高程符号、平地、旧首选项迁移、同色带归一化值对应的 RGB 一致性及显示坐标。
+
+---
+
+[文档导航](README.md) · [数值方法](数值方法.md)
