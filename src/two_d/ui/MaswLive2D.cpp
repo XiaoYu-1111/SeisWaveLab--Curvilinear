@@ -56,8 +56,9 @@ std::vector<Case> readQueue(const std::filesystem::path &path,std::string &sessi
 SeisWave::RecordDataView recordsView(const Simulation &s) {
     SeisWave::RecordDataView data;data.dt=s.recordDt();data.components={"Vx","Vz"};
     const auto &p=s.parameters();const auto &g=s.grid();
-    const auto source=g.coordinates[g.index((p.sourceX<0?p.nx/2:p.sourceX)+ghost,p.sourceZ+ghost)];
-    for(const auto &r:s.receivers()) {SeisWave::TraceView t;t.position={r.position[0],0,r.position[1]};t.source={source[0],0,source[1]};t.channels[0]=r.vx;t.channels[1]=r.vz;data.traces.push_back(t);}
+    const int sx=p.sourceX<0?p.nx/2:p.sourceX;
+    const auto source=g.coordinates[g.modelIndex(sx,p.sourceZ)];
+    for(const auto &r:s.receivers()) {SeisWave::TraceView t;t.position={r.position[0],0,r.position[1]};t.source={source[0],0,source[1]}; t.sourceSurfaceZ=g.coordinates[g.modelIndex(sx,0)][1];t.channels[0]=r.vx;t.channels[1]=r.vz;data.traces.push_back(t);}
     return data;
 }
 void saveRecords(const Simulation &s,const std::filesystem::path &folder,bool complete) {

@@ -1,4 +1,5 @@
 #include "SeisCommon/AtomicFile.hpp"
+#include "SegyModelReference2D.hpp"
 #include "Seis2D/ModelIo2D.hpp"
 #include "SeisCommon/VtsModelIo.hpp"
 #include <algorithm>
@@ -21,7 +22,7 @@ using namespace SeisWave::VtsModel;
 Arrays metadata(const Simulation &s, const ComputeSettings3D &compute) {
     const auto &p = s.parameters();
     Arrays a;
-    if (p.useImportedMaterial) a["ExternalSegyMaterial"] = {1};
+    storeSegyReference(a, p, true);
     const auto add = [&](const char *name, double value) { a[name] = {value}; };
     const bool pmlSchema=p.absorber!=Absorber::Sponge||p.cpml!=CfsPmlSettings{};
     const bool fp32=p.precision==Precision::Float32;
@@ -144,8 +145,10 @@ bool writeModelVts(const Simulation &s, const std::filesystem::path &path,
     }
 }
 
-bool readModelVts(const std::filesystem::path &path, ModelDocument &document, std::string &error) {
+bool readModelVts(const std::filesystem::path &path, ModelDocument &document, std::string &error,
+                  SegyImportProgress *progress) {
     try {
+        VtsReadTracker tracker(progress);
         std::ifstream in(path);
         in.imbue(std::locale::classic());
         require(static_cast<bool>(in), "Cannot open model VTS file.");
@@ -175,14 +178,14 @@ bool readModelVts(const std::filesystem::path &path, ModelDocument &document, st
             require(components > 0 && static_cast<std::size_t>(components) * tuples <= 2000000,
                     "Oversized model metadata.");
             arrays[name] = readArray(in, a, name == "ModelChecksum" ? nullptr : &hash,
-                                      static_cast<std::size_t>(components) * tuples, true);
+                                      static_cast<std::size_t>(components) * tuples, true, false,
+                                      tracker.metadata(static_cast<std::size_t>(components) * tuples));
         }
         const auto scalar = [&](const char *key) {
             const auto it = arrays.find(key);
             require(it != arrays.end() && it->second.size() == 1, std::string("Missing model parameter: ") + key);
             return it->second[0];
         };
-        require(!arrays.contains("ExternalSegyMaterial"), "This VTS contains external SEG-Y materials. Reimport the original Vp / Vs / density SEG-Y files; metadata alone cannot restore them.");
         const int version=integer(scalar("SeisWaveModel2DVersion"),1,7);
         ModelDocument next;
         auto &p = next.parameters;
@@ -234,21 +237,24 @@ bool readModelVts(const std::filesystem::path &path, ModelDocument &document, st
         require(piece.starts_with("<Piece ") && attribute(piece, "Extent") == extent, "Invalid model piece extent.");
         require(tag(in).starts_with("<PointData"), "Missing point material data.");
         const auto count = static_cast<std::size_t>(p.nx) * p.nz;
+        tracker.points(count * (std::size(pointNames) + 3));
         for (const auto *name : pointNames) {
             const auto a = tag(in);
             require(a.starts_with("<DataArray ") && attribute(a, "Name") == name, "Missing model point array.");
-            readArray(in, a, &hash, count, false,version>=5);
+            readArray(in, a, &hash, count, false, version >= 5, tracker.block(count));
         }
         expected(in, "</PointData>"); expected(in, "<Points>");
         const auto coordinates = tag(in);
         require(attribute(coordinates, "Name") == "Coordinates" && attribute(coordinates, "NumberOfComponents") == "3", "Invalid model coordinates.");
-        readArray(in, coordinates, &hash, count * 3, false,version>=5);
+        readArray(in, coordinates, &hash, count * 3, false, version >= 5, tracker.block(3 * count));
         expected(in, "</Points>"); expected(in, "</Piece>"); expected(in, "</StructuredGrid>"); expected(in, "</VTKFile>");
         in >> std::ws;
         require(in.peek() == std::char_traits<char>::eof(), "Unexpected trailing VTS content.");
         const auto &digest = arrays.at("ModelChecksum");
         require(digest.size() == 2 && digest[0] == static_cast<double>(hash.value >> 32) &&
                     digest[1] == static_cast<double>(hash.value & 0xffffffffULL), "Model checksum mismatch (file changed or damaged).");
+        restoreSegyReference(arrays, path, p, true, progress);
+        tracker.check();
         document = std::move(next);
         error.clear();
         return true;

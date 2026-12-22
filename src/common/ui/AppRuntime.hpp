@@ -7,9 +7,14 @@ inline constexpr int returnHome = 100;
 std::filesystem::path outputRoot();
 std::filesystem::path elevationExampleRoot();
 float interfaceFontSize();
+// Zero selects automatic sizing for the elastic workbench's left column.
+int elasticDockFontOverride();
+void setElasticDockFontOverride(int pixels);
+float elasticDockFontSize();
 const char *applicationVersion();
 bool &systemClockVisible();
 bool &frameRateVisible();
+bool &homeWaveMotion();
 void setInterfaceFontSize(float);
 void saveAppearancePreferences(const std::filesystem::path& destination = {});
 bool loadAppearancePreferences(const std::filesystem::path& source = {});

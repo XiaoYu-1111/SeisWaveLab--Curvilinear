@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iomanip>
 #include <limits>
+#include <numbers>
 #include <sstream>
 #include <stdexcept>
 namespace SeisWave {
@@ -15,6 +16,46 @@ void require(bool value, const char *message) {
     if (!value)
         throw std::runtime_error(message);
 }
+// Blackman-windowed sinc centered at each output time. Bound memory by caching
+// only the fractional phases actually requested. End samples extend as constants.
+class ExportLowPass {
+    int radius_{};
+    double ratio_{};
+    static constexpr int phases = 1024;
+    std::vector<std::vector<double>> kernels_;
+public:
+    explicit ExportLowPass(double ratio) : ratio_(ratio) {
+        if (ratio <= 1.) return;
+        require(ratio <= 256., "Low-pass ratio exceeds 256. Choose a shorter export interval.");
+        radius_ = int(std::ceil(16 * ratio));
+        kernels_.resize(phases);
+    }
+    double at(std::span<const double> values, double u) {
+        auto center = static_cast<std::ptrdiff_t>(u);
+        int phase = int(std::lround((u - center) * phases));
+        if (phase == phases) { phase = 0; ++center; }
+        auto &weights = kernels_[phase];
+        if (weights.empty()) {
+            double total = 0;
+            const double f = .8 / ratio_; // 80% of the output Nyquist frequency
+            for (int k = -radius_; k <= radius_; ++k) {
+                const double x = std::numbers::pi * (k - double(phase) / phases);
+                const double a = x / radius_;
+                const double window = std::abs(a) > std::numbers::pi ? 0. :
+                    .42 + .5 * std::cos(a) + .08 * std::cos(2 * a);
+                const double value = window * (x == 0 ? f : std::sin(f * x) / x);
+                weights.push_back(value);
+                total += value;
+            }
+            for (auto &weight : weights) weight /= total;
+        }
+        const auto last = static_cast<std::ptrdiff_t>(values.size()) - 1;
+        double value = 0;
+        for (int k = -radius_; k <= radius_; ++k)
+            value += weights[k + radius_] * values[std::clamp<std::ptrdiff_t>(center + k, 0, last)];
+        return value;
+    }
+};
 std::uint64_t get(const Bytes &data, std::size_t offset, int count, bool little = false) {
     std::uint64_t value = 0;
     for (int i = 0; i < count; ++i)
@@ -136,28 +177,26 @@ bool writeSegy(const RecordDataView &records, int component, const std::filesyst
                     "SEG-Y export delay must be representable as whole milliseconds.");
             for (double v : trace.position)
                 millimetres(v);
-            for (double v : trace.source)
-                millimetres(v);
+            millimetres(trace.source[0]);
+            millimetres(trace.source[1]);
+            millimetres(-trace.sourceSurfaceZ);
+            millimetres(trace.source[2] - trace.sourceSurfaceZ);
             for (double v : trace.channels[component])
                 require(std::isfinite(v) && std::isfinite(v * options.sampleGain) &&
                             (ieee64 || ibm || std::abs(v * options.sampleGain) <= std::numeric_limits<float>::max()),
                         "SEG-Y samples/multiplier overflow the selected precision.");
         }
+        const bool filtered = options.antiAlias && outputDt > records.dt;
+        ExportLowPass filter(filtered ? outputDt / records.dt : 1.);
         const auto sample = [&](const TraceView &trace, std::size_t t) {
             if (outputDt == records.dt) return trace.channels[component][t] * options.sampleGain;
             const double u = std::clamp(t * outputDt / records.dt, 0.0, static_cast<double>(sourceCount - 1));
+            if (filtered) return filter.at(trace.channels[component], u) * options.sampleGain;
             const auto i = static_cast<std::size_t>(u);
             return std::lerp(trace.channels[component][i], trace.channels[component][std::min(i + 1, sourceCount - 1)], u - i) * options.sampleGain;
         };
         std::size_t underflow = 0;
         double outputPeak = 0;
-        for (const auto &trace : records.traces)
-            for (std::size_t t = 0; t < count; ++t) {
-                const double value = sample(trace, t);
-                outputPeak = std::max(outputPeak, std::abs(value));
-                if (ibm) underflow += value != 0 && ibmFloat(value) == 0;
-                else if (!ieee64) underflow += value != 0 && static_cast<float>(value) == 0;
-            }
         if (!path.parent_path().empty())
             std::filesystem::create_directories(path.parent_path());
         temporary = path;
@@ -186,20 +225,22 @@ bool writeSegy(const RecordDataView &records, int component, const std::filesyst
         line(5, compatible ? "DT: BINARY BYTES 3217-3218; TRACE BYTES 117-118 (MICROSECONDS)"
                            : "EXACT DT: BINARY HEADER BYTES 3273-3280 (IEEE64 MICROSECONDS)");
         line(6, "COORDINATES/ELEVATIONS IN METRES; SCALARS=-1000; Z POSITIVE DOWN");
-        line(7, "NO DISPLAY AGC OR TRACE NORMALIZATION; FIRST INPUT SAMPLE INCLUDED");
+        line(7, "NO DISPLAY AGC OR TRACE NORMALIZATION; FIRST INPUT TIME PRESERVED");
         line(8, "X IS INLINE, Y CROSSLINE; ONE VELOCITY COMPONENT PER FILE");
         std::ostringstream gain; gain << std::setprecision(17) << options.sampleGain;
         line(9, "EXPORT_MULTIPLIER=" + gain.str() + "; ORIGINAL_VALUE=STORED_VALUE/MULTIPLIER");
         line(10, "FFID=1; CHANNEL=1..N; CDP=1..N (ORDINAL, NOT A BINNED CMP GRID)");
         std::ostringstream sourceDt; sourceDt << std::setprecision(17) << records.dt;
-        line(11, "SOURCE_DT_SECONDS=" + sourceDt.str() + "; RESAMPLING=" + (outputDt == records.dt ? "NONE" : "LINEAR"));
-        std::ostringstream peak; peak << std::setprecision(17) << outputPeak;
-        line(12, "OUTPUT_PEAK=" + peak.str() + "; UNDERFLOWED_SAMPLES=" + std::to_string(underflow));
+        line(11, "SOURCE_DT_SECONDS=" + sourceDt.str() + "; RESAMPLING=" +
+                 (filtered ? "SINC_LOWPASS" : outputDt == records.dt ? "NONE" : "LINEAR"));
+        if (filtered) {
+            line(14, "BLACKMAN SINC; FC=0.8*OUTPUT_NYQUIST; CENTERED; CONSTANT END EXTENSION");
+            line(15, "HALF_WIDTH=CEIL(16*OUTPUT_DT/SOURCE_DT); 1024 PHASES; UNIT DC GAIN");
+        }
         line(13, compatible ? "TRACE_ID=1 LIVE SEISMIC; COMPONENT IDENTIFIED ON C 2 / FILENAME"
                             : "TRACE_ID: 12=VERTICAL, 14=INLINE; COMPONENT IDENTIFIED ON C 2");
         line(40, "END TEXTUAL HEADER");
-        if (ibm)
-            for (auto &c : text) c = c < 128 ? ebcdic[c] : ebcdic['?'];
+        // Fill in the exact peak and underflows after a single pass over the samples.
         write(out, text);
         Bytes binary(400);
         const auto interval =
@@ -246,7 +287,9 @@ bool writeSegy(const RecordDataView &records, int component, const std::filesyst
             require(std::abs(offset) <= std::numeric_limits<std::int32_t>::max(), "SEG-Y offset exceeds Int32 metres.");
             put(header, 36, static_cast<std::uint32_t>(static_cast<std::int32_t>(std::llround(offset))), 4);
             put(header, 40, static_cast<std::uint32_t>(millimetres(-trace.position[2])), 4);
-            put(header, 48, static_cast<std::uint32_t>(millimetres(trace.source[2])), 4);
+            // SEG-Y trace header bytes 45-48 are elevation, 49-52 are local burial.
+            put(header, 44, static_cast<std::uint32_t>(millimetres(-trace.sourceSurfaceZ)), 4);
+            put(header, 48, static_cast<std::uint32_t>(millimetres(trace.source[2] - trace.sourceSurfaceZ)), 4);
             put(header, 68, static_cast<std::uint16_t>(-1000), 2);
             put(header, 70, static_cast<std::uint16_t>(-1000), 2);
             put(header, 72, static_cast<std::uint32_t>(millimetres(trace.source[0])), 4);
@@ -264,15 +307,29 @@ bool writeSegy(const RecordDataView &records, int component, const std::filesyst
             Bytes samples(count * (ieee64 ? 8 : 4));
             for (std::size_t t = 0; t < count; ++t) {
                 const auto v = sample(trace, t);
-                if (ibm)
-                    put(samples, t * 4, ibmFloat(v), 4);
+                require(std::isfinite(v) && (ieee64 || ibm || std::abs(v) <= std::numeric_limits<float>::max()),
+                        "Resampled value overflows SEG-Y output precision.");
+                outputPeak = std::max(outputPeak, std::abs(v));
+                if (ibm) {
+                    const auto encoded = ibmFloat(v);
+                    underflow += v != 0 && encoded == 0;
+                    put(samples, t * 4, encoded, 4);
+                }
                 else if (ieee64)
                     put(samples, t * 8, std::bit_cast<std::uint64_t>(v), 8);
-                else
+                else {
+                    underflow += v != 0 && static_cast<float>(v) == 0;
                     put(samples, t * 4, std::bit_cast<std::uint32_t>(static_cast<float>(v)), 4);
+                }
             }
             write(out, samples);
         }
+        std::ostringstream peak; peak << std::setprecision(17) << outputPeak;
+        line(12, "OUTPUT_PEAK=" + peak.str() + "; UNDERFLOWED_SAMPLES=" + std::to_string(underflow));
+        if (ibm)
+            for (auto &c : text) c = c < 128 ? ebcdic[c] : ebcdic['?'];
+        out.seekp(0);
+        write(out, text);
         out.close();
         require(static_cast<bool>(out), "SEG-Y final flush failed.");
         SeisWave::replaceCompletedFile(temporary,path);
@@ -385,6 +442,7 @@ bool readSegy(const std::filesystem::path &path, ImportedRecords &destination, s
             trace.position = {i32(header, 80, little) * coord * lengthUnit,
                               i32(header, 84, little) * coord * lengthUnit,
                               -static_cast<double>(i32(header, 40, little)) * elev * lengthUnit};
+            trace.sourceSurfaceZ = -static_cast<double>(i32(header, 44, little)) * elev * lengthUnit;
             trace.source = {
                 i32(header, 72, little) * coord * lengthUnit, i32(header, 76, little) * coord * lengthUnit,
                 (i32(header, 48, little) - static_cast<double>(i32(header, 44, little))) * elev * lengthUnit};

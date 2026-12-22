@@ -291,7 +291,7 @@ def main():
  analysis_source=root/'source/analysis';analysis_source.mkdir(exist_ok=True)
  import shutil
  shutil.copy2(Path(__file__),analysis_source/Path(__file__).name)
- shutil.copy2(REPO/'docs/二维黏弹性Q值.md',analysis_source/'Qp_Qs方法说明.md')
+ shutil.copy2(REPO/'docs/03_原理与算法/06_二维黏弹性Q值.md',analysis_source/'Qp_Qs方法说明.md')
  shutil.copy2(REPO/'tools/export_gsls_fit_curves.cpp',analysis_source/'export_gsls_fit_curves.cpp')
  for name in ['Targets.cmake', 'GuiTargets.cmake', 'ValidationTargets.cmake']:
   shutil.copy2(REPO/'cmake'/name, analysis_source/name)

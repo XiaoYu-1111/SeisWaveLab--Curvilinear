@@ -9,22 +9,21 @@ import json
 import re
 import shutil
 import os
+import argparse
 import zipfile
 from pathlib import Path
 from PIL import Image
 from project_version import project_version
 
 ROOT = Path(__file__).resolve().parents[1]
-OUTPUT = ROOT.parent / 'out'
+WORKSPACE_OUT = ROOT.parent / 'out'
 SHOTS = ROOT / 'docs/images'
-DOCS = OUTPUT / 'documentation/SeisWaveLab_Curvilinear'
-BLOG = OUTPUT / 'blog/SeisWaveLab_Curvilinear'
 TOKEN = re.compile(r'(!?)\[([^\]]*)\]\(([^)]+)\)')
 CODE = re.compile(r'(```[\s\S]*?```|`[^`\n]*`)')
 def references(text):
     return TOKEN.findall(CODE.sub('',text))
 TITLE = 'SeisWave Lab：二维曲网格弹性波模拟项目手册'
-UPDATED = '2026-12-09'
+UPDATED = '2026-12-22'
 CAPTURE_DATE = '2026-10-27'
 
 def digest(path):
@@ -39,24 +38,16 @@ def archive(folder, destination, files):
             assert p.is_file(),p
             z.write(p,relative)
 
-def retain_legacy_reports(folder):
-    """Move known former publication intermediates to a separate local archive."""
-    out=OUTPUT.resolve()
-    for name in ['capture-manifest.json','phase_comparison.csv','summary.json',
-                 'VERIFICATION_0_16.md','0.16版验证.md','reference','data','package-validation.json']:
-        source=(folder/name).resolve()
-        source.relative_to(out)
-        if not source.exists(): continue
-        target=(out/'documentation-history/2026-10-17'/source.relative_to(out)).resolve()
-        target.relative_to(out)
-        if target.exists():
-            number=1
-            while target.with_name(target.name+f'.{number}').exists(): number+=1
-            target=target.with_name(target.name+f'.{number}')
-        target.parent.mkdir(parents=True,exist_ok=True)
-        shutil.move(str(source),str(target))
-
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--output', type=Path, default=WORKSPACE_OUT,
+                        help='Optional isolated output directory under the outer out')
+    dest = parser.parse_args().output.resolve()
+    if not dest.is_relative_to(WORKSPACE_OUT.resolve()):
+        parser.error('Outputs must stay under the outer out')
+    OUTPUT = dest
+    DOCS = OUTPUT/'documentation/SeisWaveLab_Curvilinear'
+    BLOG = OUTPUT/'blog/SeisWaveLab_Curvilinear'
     github=BLOG/'github-pages';hexo=BLOG/'hexo'
     github_assets=github/'assets/seis3d-curvilinear'
     hexo_post=hexo/'source/_posts/seis3d-curvilinear'
@@ -80,7 +71,8 @@ def main():
     metadata=dict(version=project_version(),date=UPDATED,recorded_three_d_capture_date=CAPTURE_DATE,recorded_two_d_capture_date=CAPTURE_DATE,theme='Red Yellow Orange',pixel_processing='Historical full-window native framebuffer captures; original capture dates retained; lossless PNG; no crop, resize or recolor',captures=rows)
     shutil.copy2(SHOTS/'dispersion-comparison.png',DOCS/'images/dispersion-comparison.png')
 
-    selected_docs={p.name for p in (ROOT/'docs').glob('*.md') if p.name!='README.md'}
+    selected_docs={p.relative_to(ROOT/'docs').as_posix() for p in (ROOT/'docs').glob('[0-9][0-9]_*/*.md')}
+    selected_docs.add('README.md')
     linked_files=set()
     pending=[]
     converted=set()
@@ -91,18 +83,18 @@ def main():
             return 'images/'+'-'.join(parts)
         if resolved.is_relative_to(ROOT/'docs'):
             rel=resolved.relative_to(ROOT/'docs').as_posix()
-            return 'REFERENCE_INDEX.md' if rel=='README.md' else rel
-        if resolved.name in {'LICENSE','THIRD_PARTY_NOTICES.md'} and resolved.parent==ROOT:
+            return rel
+        if resolved.name in {'LICENSE','THIRD_PARTY_NOTICES.md','CHANGELOG.md','VERSION'} and resolved.parent==ROOT:
             return resolved.name
         return 'reference/'+resolved.relative_to(ROOT).as_posix()
-    def convert(text,source):
+    def convert(text,source,article=False):
         def link(match):
             bang,label,target=match.groups()
             if target.startswith(('https:','http:','#','mailto:')): return match.group()
             path,_,anchor=target.partition('#');resolved=(source.parent/path).resolve()
             # Tool READMEs may link to local experiments outside the standalone
             # repository. Do not pull user datasets/results into documentation.
-            if resolved.is_relative_to(OUTPUT):
+            if resolved.is_relative_to(ROOT.parent/'out'):
                 return f'{label}（工作区本地资料，未随离线包分发）'
             if not resolved.is_file(): raise ValueError(f'Missing local reference: {source}: {target}')
             dest=mapped(resolved)
@@ -112,23 +104,22 @@ def main():
             else:
                 (DOCS/dest).parent.mkdir(parents=True,exist_ok=True)
                 shutil.copy2(resolved,DOCS/dest)
-            dest=Path(os.path.relpath(DOCS/dest,(DOCS/mapped(source)).parent)).as_posix()
+            if not article: dest=Path(os.path.relpath(DOCS/dest,(DOCS/mapped(source)).parent)).as_posix()
             if anchor: dest+='#'+anchor
             return f'{bang}[{label}]({dest})'
         return ''.join(chunk if i%2 else TOKEN.sub(link,chunk)
                        for i,chunk in enumerate(CODE.split(text)))
 
-    source=ROOT/'docs/项目手册.md'
-    converted.add(source)
+    source=ROOT/'docs/01_入门与操作/07_项目手册.md'
     source_text=source.read_text(encoding='utf-8')
-    body=convert(source_text,source)
+    body=convert(source_text, source, article=True)
     replaced=[row['image'] for row in rows if not row['metadata_size_matches']]
     if replaced and '图像资料说明：' not in source_text:
         notice='> 图像资料说明：'+', '.join(replaced)+' 的当前 PNG 尺寸与旧采集清单不一致；保留原图，不将旧清单中的采集日期或数值条件视为这些图片的已核验条件。其余截图也不作为本次界面更新的重新采集证据。\n\n'
         body=notice+body
     assert re.findall(r'^## (.+)$',body,re.M)==['1 背景','2 原理','3 实现过程','4 界面介绍','5 附录']
-    (DOCS/'项目手册.md').write_text(body,encoding='utf-8')
-    for name in sorted(selected_docs-{'项目手册.md'}):
+    for name in sorted(selected_docs):
+        (DOCS/name).parent.mkdir(exist_ok=True,parents=True)
         page=ROOT/'docs'/name
         converted.add(page)
         (DOCS/name).write_text(convert(page.read_text(encoding='utf-8'),page),encoding='utf-8')
@@ -166,23 +157,8 @@ def main():
     metadata['home_capture']={'png':'two-d-home.png','published_size':home_size,'sha256':digest(SHOTS/'two-d/home.png'),'content':'Program-drawn functional illustration; no solver state'}
     metadata['total_native_screenshots']=len(rows)+len(rows2d)+1
     (DOCS.parent/'capture-manifest.json').write_text(json.dumps(metadata,ensure_ascii=False,indent=2),encoding='utf-8')
-    gallery=['# 界面与模拟过程图集' ,'', '34张2026-10-27重新采集的完整窗口界面图，统一红黄橙主题，2560×1494原生分辨率，无裁剪、无拉伸。20张三维（含默认DEM的turbo地表及俯视）、13张二维流程，另有主页。二维采用参数/波场/记录并列，三维记录页扩大道集高度。算例说明见[主文附录 E](项目手册.md)。不同会话、自动色标或 AGC 视图不能直接比较绝对幅度，初始界面不构成动态计算精度证据。','']
     image_labels={Path(target).stem:label for bang,label,target in TOKEN.findall(source_text) if bang}
-    for number,row in enumerate(rows,1):
-        label=image_labels[row['image']]
-        if not row['metadata_size_matches']:
-            gallery += [f"## {number}. {label}",'',f"当前图片 {row['published_size']}，与旧采集清单尺寸不一致；该图的采集日期和模型条件尚未重新核验，不附用旧数值条件。",'',f"![{label}](images/{row['png']})",'']
-            continue
-        gallery += [f"## {number}. {label}",'',f"{row['backend']} | {row['nx']}×{row['ny']}×{row['nz']} | h={row['spacing_m']} m | f₀={row['f0_hz']} Hz | 第 {row['step']} 步 | t={float(row['time_s']):.6f} s | dt={float(row['dt_s'])*1000:.6f} ms | 参考 PPW={float(row['ppw']):.3f} | {row['receivers']} 位置×{row['samples']} 样本",'',f"![{label}](images/{row['png']})",'']
     labels2d={'model':'二维建模','workbench':'参数标签与运行进度','completed':'模拟完成与接收记录','model-io':'模型保存与载入','export':'波场分量导出','segy':'SEG-Y 兼容导出','help':'横向快捷键帮助','display':'独立图层与配色','record-options':'记录显示参数','layers':'分层介质编辑','terrain':'高程剖面导入','source-explosion':'爆炸矩源波场','elevation-examples':'山丘与沟谷示例'}
-    for number,row in enumerate(rows2d,len(rows)+1):
-        label=labels2d[row['image']]
-        if not row['metadata_size_matches']:
-            gallery += [f"## {number}. {label}",'',"当前图片与旧采集清单尺寸不一致；该图的采集条件尚未重新核验。",'',f"![{label}](images/{row['png']})",'']
-            continue
-        gallery += [f"## {number}. {label}",'',f"{row['backend']} | {row['nx']}×{row['nz']} | h={row['spacing_m']} m | f₀={row['f0_hz']} Hz | 第 {row['step']} 步 | t={float(row['time_s']):.6f} s | dt={float(row['dt_s'])*1000:.6f} ms | 记录间隔={float(row['record_dt_s'])*1000:.3f} ms",'',f"![{label}](images/{row['png']})",'']
-    gallery += [f'## {len(rows)+len(rows2d)+1}. 曲面二维与三维入口','','![主页，程序绘制的功能示意](images/two-d-home.png)','']
-    (DOCS/'界面截图集.md').write_text('\n'.join(gallery),encoding='utf-8')
     cards=[]
     for row in rows+rows2d:
         label=image_labels.get(row['image'],labels2d.get(row['image'],row['image']))
@@ -191,10 +167,9 @@ def main():
     gallery_html='<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>SeisWave Lab 完整窗口截图</title><style>body{font:16px "Microsoft YaHei",sans-serif;margin:0;background:#fff5e7;color:#382118}header{background:linear-gradient(120deg,#a52218,#e57724);color:white;padding:30px}main{margin:auto;max-width:1900px;padding:20px}section{margin:0 0 28px;background:white;border:1px solid #efd3ae;padding:18px}h2{font-size:22px;color:#a52218}img{width:100%;height:auto}p{line-height:1.8}</style><header><h1>SeisWave Lab · 完整窗口图集</h1><p>2026-10-27重新采集34张界面图，原生2560×1494，无裁切与拉伸。红黄橙主题；波场与接收记录沿用原有彩色显示，地表使用turbo。点击图片可查看完整原图。</p></header><main>'+''.join(cards)+'</main></html>'
     (DOCS/'SCREENSHOT_GALLERY.html').write_text(gallery_html,encoding='utf-8')
 
-    for name in ['LICENSE','THIRD_PARTY_NOTICES.md']: shutil.copy2(ROOT/name,DOCS/name)
-    (DOCS/'README.md').write_text('# SeisWave Lab 图文说明\n\n[用户手册](用户指南.md) 提供实际操作与数据复现；[完整说明](项目手册.md) 按背景、原理、实现过程、界面介绍和附录组织，包含数学推导、算例条件、数据定义与参考文献。[采集生产应用分析](采集参数与生产价值.md) 说明黄土塬试验用途与能力边界；[最新二维精度性能](二维性能与精度.md)、[历史性能](性能基准.md)和[当前验证](数值方法与验证.md) 提供计时及证据。[界面与模拟过程图集](界面截图集.md) 收录34张2026-10-27新采集的红黄橙主题完整窗口图，正文另有内点频散分析图，图像均在 images 目录。\n\n本文区分数学模型、当前实现和已有证据范围，不以运行完成或后端一致代替物理精度验证。普通 Markdown 阅读器需启用数学公式渲染。软件许可和来源见随附 LICENSE 与 THIRD_PARTY_NOTICES.md。\n',encoding='utf-8')
+    shutil.copy2(ROOT/'LICENSE',DOCS/'LICENSE')
 
-    doc_files=sorted(selected_docs)+['界面截图集.md','SCREENSHOT_GALLERY.html','README.md','LICENSE','THIRD_PARTY_NOTICES.md']+sorted(linked_files)
+    doc_files=sorted(selected_docs)+['SCREENSHOT_GALLERY.html','README.md','LICENSE','THIRD_PARTY_NOTICES.md']+sorted(linked_files)
     for resource in sorted((ROOT/'resources/examples/elevation').rglob('*')):
         if resource.suffix.lower() not in {'.csv','.md'}: continue
         relative='examples/elevation/'+resource.relative_to(ROOT/'resources/examples/elevation').as_posix()
@@ -204,12 +179,13 @@ def main():
     doc_files += ['images/'+row['png'] for row in rows+rows2d]+['images/dispersion-comparison.png']
     # Additional published UI images (e.g. the 2D/3D home screen) are not part
     # of the original 18-shot 3D numerical capture series or its metadata.
-    for page in selected_docs|{'界面截图集.md'}:
+    for page in selected_docs:
         for bang,label,target in TOKEN.findall((DOCS/page).read_text(encoding='utf-8')):
             if bang and target.startswith('images/') and target not in doc_files:
                 doc_files.append(target)
     (github/'_posts').mkdir(parents=True,exist_ok=True)
     hexo_post.parent.mkdir(parents=True,exist_ok=True)
+    doc_files=sorted(set(doc_files))
     for destination in [github_assets,hexo_post]:
         for relative in doc_files:
             target=destination/relative
@@ -247,13 +223,13 @@ def main():
 
 在 _config.yml 设置 post_asset_folder: true。使用 hexo-renderer-marked 时，同时配置 marked.prependRoot: true 和 marked.postAsset: true，使裸文件名解析到文章同名资源目录，兼顾正文及列表页。该配置依据 https://hexo.io/docs/asset-folders 。公式与 Jekyll 版采用相同行内及独立定界符，请启用支持这些定界符、aligned 环境和 tag 编号的 MathJax/KaTeX 配置及 Markdown 渲染器，避免普通 Markdown 先消耗公式反斜线；mathjax: true 不等于已经安装数学渲染插件。
 
-若使用 NexT 和旧 kramed 导致公式不显示，可采用已验证的构建时 SVG 配置，见[数学渲染修复说明](hexo/source/_posts/seis3d-curvilinear/Hexo数学公式.md)。该方案使用 hexo-renderer-markdown-it 7.1.1 与 markdown-it-mathjax3 5.2.0，并关闭主题重复的前端数学引擎。
+若使用 NexT 和旧 kramed 导致公式不显示，可采用已验证的构建时 SVG 配置，见[数学渲染修复说明](hexo/source/_posts/seis3d-curvilinear/05_构建与发布/07_Hexo数学公式.md)。该方案使用 hexo-renderer-markdown-it 7.1.1 与 markdown-it-mathjax3 5.2.0，并关闭主题重复的前端数学引擎。
 
 复制到现有站点即可本地预览；本工具不改站点配置、不覆盖主题，也不执行推送或发布。站点主题的最终数学/页面渲染需在该站点预览。已检查本包 Markdown 引用、图像存在性、PNG 像素摘要和原生分辨率。
 
 ## 无站点阅读
 
-assets 下的 项目手册.md / 界面截图集.md 为普通相对路径 Markdown。另有独立 SeisWaveLab_Curvilinear_Documentation.zip 文档包。图片含完整原图；不要对比自动色标的跨时刻绝对幅度。
+assets 下的 README.md 和分类专题 为普通相对路径 Markdown。另有独立 SeisWaveLab_Curvilinear_Documentation.zip 文档包。图片含完整原图；不要对比自动色标的跨时刻绝对幅度。
 
 官方依据：https://jekyllrb.com/docs/front-matter/ ，https://jekyllrb.com/docs/liquid/filters/ ，https://hexo.io/docs/asset-folders 。
 ''',encoding='utf-8')

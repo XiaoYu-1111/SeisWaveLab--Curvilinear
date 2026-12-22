@@ -55,6 +55,7 @@ int validateElasticUiUpgrade2D() {
             app.records();
             app.previewNormalGrid();
             app.floatingControls();
+            app.resultGuard();
             runtime.present();
             require(ImGui::GetCurrentContext()->ErrorCountCurrentFrame == 0,
                     "Async model UI has an unbalanced ImGui scope");
@@ -236,6 +237,53 @@ int validateElasticUiUpgrade2D() {
                 "Import changed active model before Apply");
         importedParameters = app.staged;
         require(app.apply() && app.simulation.advance(4, error), app.error + error);
+        app.protectResults = true;
+        app.dispatch(Workbench::Action::ClearResults);
+        require(app.pendingIntent == Workbench::Intent::Command && app.simulation.step() == 4,
+                "Clear discarded unsaved receiver records");
+        auto drawGuard = [&] {
+            runtime.begin();
+            app.resultGuard();
+            runtime.present();
+            require(ImGui::GetCurrentContext()->ErrorCountCurrentFrame == 0, "Unbalanced record guard");
+        };
+        drawGuard();
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+        drawGuard();
+        ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+        drawGuard();
+        require(app.pendingIntent == Workbench::Intent::None && app.hasUnsavedRecords() &&
+                app.simulation.step() == 4, "Escape should cancel without losing the simulation");
+        app.dispatch(Workbench::Action::ApplyParameters);
+        require(app.pendingIntent == Workbench::Intent::Command && !app.simulation.initializing(),
+                "Rebuilding bypassed the unsaved-record guard");
+        app.cancelIntent();
+        for (auto intent : {Workbench::Intent::Home, Workbench::Intent::Route, Workbench::Intent::Close,
+                            Workbench::Intent::Load}) {
+            require(app.deferResultLoss(intent), "Navigation bypassed unsaved records");
+            app.cancelIntent();
+        }
+        {
+            Workbench colors;
+            colors.lockWaveScale = colors.showWave = true;
+            colors.waveLimit() = .002;
+            const ImVec4 base{.6f,.6f,.6f,1.f};
+            const auto pixel = [&] {
+                return ImGui::ColorConvertFloat4ToU32(colors.blendWave(base, .0004, colors.waveRange()));
+            };
+            const auto expected = pixel();
+            for (double peak : {.0005, .01, 1.}) {
+                colors.framePeak = peak;
+                colors.gain = 0;
+                require(pixel() == expected && pixel() != ImGui::ColorConvertFloat4ToU32(base),
+                        "Same amplitude changed color across peaks at a fixed range");
+            }
+            colors.component = 3;
+            colors.waveLimit() = 12.;
+            colors.component = 1;
+            require(colors.waveRange() == .002, "Pressure limit leaked into velocity");
+        }
+        app.protectResults = false;
         const auto exportModel = app.simulation.parameters();
         const auto exportRecords = app.simulation.receivers().front().vz;
         const auto exportFolder = folder / std::filesystem::path(u8"中文导出路径");
@@ -247,9 +295,28 @@ int validateElasticUiUpgrade2D() {
         quotedPath(app.csv, exportFolder / "records.csv");
         require(app.exportCsv() && std::filesystem::exists(exportFolder / "records.csv"),
                 "Quoted Unicode CSV export did not create its destination folder");
+        app.protectResults = true;
+        require(!app.hasUnsavedRecords(), "Complete CSV export was not tracked");
+        require(!app.exportCsv() && app.pendingIntent == Workbench::Intent::ReplaceCsv,
+                "Overwriting CSV did not require confirmation");
+        app.cancelIntent();
+        app.protectResults = false;
         quotedPath(app.vts, exportFolder / "wave.vts");
         require(app.exportWavefield() && std::filesystem::exists(exportFolder / "wave.vts"),
                 "Quoted Unicode snapshot export failed");
+        quotedPath(app.segy, exportFolder / "pair.sgy");
+        app.exportComponents = {true,true,false};
+        app.exportSegy();
+        require(app.error.empty() && std::filesystem::exists(exportFolder / "pair_Vz.sgy") &&
+                std::filesystem::exists(exportFolder / "pair_Vx.sgy"), "Dual-component publish failed");
+        app.protectResults = true;
+        app.exportSegy();
+        require(app.pendingIntent == Workbench::Intent::ReplaceSegy && app.replacements.size() == 2,
+                "Missing confirmation for two derived output paths");
+        app.confirmIntent();
+        require(app.error.empty() && !app.hasUnsavedRecords(), "Confirmed dual-component publish failed");
+        app.protectResults = false;
+        app.exportComponents = {true,false,false};
         quotedPath(app.segy, exportFolder / "vz.sgy");
         app.exportSegy();
         require(app.error.empty() && std::filesystem::exists(exportFolder / "vz.sgy"),
@@ -259,8 +326,23 @@ int validateElasticUiUpgrade2D() {
         require(app.error.empty() && app.useImported &&
                     app.imported.traces.size() == app.simulation.receivers().size(),
                 "Quoted record reimport failed");
+        app.exportSegy();
+        require(!app.error.empty(), "Imported SEG-Y was allowed to overwrite its source");
         app.useImported = false;
         app.imported.traces.clear();
+        const auto a = exportFolder / "guard_Vz.sgy", b = exportFolder / "guard_Vx.sgy";
+        const std::vector<std::filesystem::path> pair{a,b};
+        const auto put = [](const auto &path, char id) { return bool(std::ofstream(path).put(id)); };
+        const auto intact = [&] { return std::ifstream(a).get() == 'a' && std::ifstream(b).get() == 'b'; };
+        require(put(a, 'a') && put(b, 'b'), "Could not create rollback fixtures");
+        std::string batchError;
+        require(!SeisWave::Ui::publishRecords(pair, true, [&](auto i, auto path) {
+                    return i == 0 && put(path, 'x');
+                }, batchError) && intact(), "Failed second writer damaged prior files");
+        // Missing second temporary file forces a failure after the first replacement.
+        require(!SeisWave::Ui::publishRecords(pair, true, [&](auto i, auto path) {
+                    return i == 1 || put(path, 'x');
+                }, batchError) && intact(), "Failed second rename did not roll back both files");
         app.recordView.invalidate();
         app.csv[0] = app.vts[0] = app.segy[0] = 0;
         require(!app.exportCsv() && !app.exportWavefield(),
@@ -292,6 +374,19 @@ int validateElasticUiUpgrade2D() {
         app.category = 0;
         draw();
         draw();
+        for (int property = 0; property < 3; ++property) {
+            runtime.begin();
+            ImGui::SetNextWindowSize({460, 700});
+            ImGui::Begin("Profile validation");
+            app.profileField = property;
+            app.materialComparison(app.simulation.parameters(), app.simulation.grid());
+            ImGui::End();
+            runtime.present();
+            require(ImGui::GetCurrentContext()->ErrorCountCurrentFrame == 0 &&
+                        app.section.target.solid > 0 && app.section.field == property,
+                    "Failed to display SEG-Y depth comparison");
+        }
+        note("PASS: SEG-Y physical depth comparison for Vp, Vs and density");
         // Source options must describe the loaded grid, even after editing unrelated fields.
         app.importedModelDx = 5;
         app.importedModelDz = 5;
@@ -299,8 +394,14 @@ int validateElasticUiUpgrade2D() {
         app.restoreMaterialImportControls();
         require(app.importedModelDx == 2 && app.importedModelDz == 2 && !app.importedDensityGcc,
                 "Loaded source spacing or density units reverted to defaults");
-        require(app.importMaterialModel() && app.staged.density == 2000,
-                "Reimport doubled kg/m3 density");
+        const auto finishImport = [&] {
+            const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (app.materialTask.busy() && std::chrono::steady_clock::now() < end) draw();
+            require(!app.materialTask.busy(), "Background SEG-Y import stalled");
+        };
+        require(app.importMaterialModel(true), app.error);
+        finishImport();
+        require(app.error.empty() && app.staged.density == 2000, "Reimport doubled kg/m3 density");
         require(app.apply(), app.error);
         std::vector<float> field;
         require(app.simulation.readFrame(0, field, error), error);
@@ -315,6 +416,57 @@ int validateElasticUiUpgrade2D() {
         const auto timing = app.simulation.backgroundTiming();
         const auto active = app.simulation.parameters();
         const auto records = app.simulation.receivers().front().vz;
+        const auto previous = app.staged;
+        const auto cpu = BackendKind3D::Cpu;
+        const auto overlap = Detail::rebuildBudget(previous, cpu, &active, cpu);
+        const auto extra = Detail::materialStorage(previous);
+        require(extra > 0 && previous.importedMaterial == active.importedMaterial &&
+                    overlap.hostBytes == Detail::memoryBudget(previous, cpu).hostBytes +
+                        Detail::memoryBudget(active, cpu).hostBytes + extra && overlap.deviceBytes == 0,
+                "Rebuild estimate double counted shared material or assigned VRAM to CPU");
+        const auto readVts = [&](bool cancel) {
+            require(app.beginModelRead(), app.error);
+            if (cancel) app.modelTask.cancel();
+            const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+            while (app.modelTask.busy() && std::chrono::steady_clock::now() < end) draw();
+            require(!app.modelTask.busy(), "Elastic VTS import stalled");
+        };
+        setPath(app.modelPath, savedBuiltin);
+        readVts(true);
+        require(app.error.empty() && !app.simulation.initializing() && app.staged == previous &&
+                    app.simulation.receivers().front().vz == records, "Cancelled VTS lost previous data");
+        setPath(app.modelPath, folder / "nonexistent-fixture.vts");
+        readVts(false);
+        require(!app.error.empty() && !app.simulation.initializing() && app.staged == previous &&
+                    app.simulation.receivers().front().vz == records, "Failed VTS lost previous data");
+        setPath(app.modelPath, savedBuiltin);
+        readVts(false);
+        require(app.simulation.initializing() && app.staged == previous, "VTS committed before rebuild");
+        app.simulation.cancelInitialization();
+        const auto buildDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (app.simulation.initializing() && std::chrono::steady_clock::now() < buildDeadline) {
+            app.pollModelBuild();
+            std::this_thread::yield();
+        }
+        require(!app.simulation.initializing() && !app.pendingBuild && app.staged == previous &&
+                    app.simulation.parameters() == active && app.simulation.receivers().front().vz == records,
+                "Cancelling VTS initialization lost the draft, model or records");
+        note("PASS VTS read failure, read/build cancellation, preserved draft and Vz, shared storage budget");
+        require(app.importMaterialModel(true), app.error);
+        app.materialTask.cancel();
+        finishImport();
+        require(app.staged.importedMaterial == previous.importedMaterial && app.staged == previous &&
+                    app.simulation.receivers().front().vz == records && app.error.empty(),
+                "Cancelled import discarded the model or records");
+        const auto savedPath = app.vpModelPath;
+        std::snprintf(app.vpModelPath.data(), app.vpModelPath.size(), "nonexistent-import-fixture.sgy");
+        require(app.importMaterialModel(true), app.error);
+        finishImport();
+        require(!app.error.empty() && app.staged == previous && app.simulation.receivers().front().vz == records,
+                "Failed background import discarded the model or records");
+        app.vpModelPath = savedPath;
+        app.error.clear();
+        note("PASS background SEG-Y import, cancellation and failure preserve draft and records");
         app.staged.receiverStart = app.staged.nx;
         require(!app.apply() && app.simulation.parameters() == active &&
                     app.simulation.receivers().front().vz == records &&
@@ -390,6 +542,7 @@ int validateElasticUiUpgrade2D() {
         }
         // Text/control identities persist across locale changes. Register all five categories.
         require(app.panels.panels().size() == 5, "Elastic panel registration lost a category");
+        SeisWave::Ui::setElasticDockFontOverride(0);
         for (int pass = 0; pass < 6; ++pass) {
             setLanguage3D(pass % 2);
             applyTheme3D(pass % 2 ? 9 : 4);
@@ -397,17 +550,29 @@ int validateElasticUiUpgrade2D() {
             const int sizes[3][2]{{1600, 1000}, {1280, 800}, {960, 640}};
             glfwSetWindowSize(runtime.window(), sizes[pass % 3][0], sizes[pass % 3][1]);
             app.category = pass % 5;
-            draw();
-            draw();
+            // Dock sizes and scroll limits use the preceding frame after font changes.
+            for (int frame = 0; frame < 4; ++frame) draw();
             const auto *panel =
                 ImGui::FindWindowByName(label("Parameters and run", "参数与运行").c_str());
-            require(panel && panel->Active && panel->InnerRect.Contains(app.rebuildRect),
+            require(panel && panel->Active && panel->DockIsActive &&
+                        panel->InnerRect.Contains(app.rebuildRect) && panel->InnerRect.Contains(app.defaultsRect),
                     "Fixed elastic actions were clipped");
+            const float expectedFont = pass < 3 ? 23.f : 28.f;
+            require(SeisWave::Ui::elasticDockFontSize() == expectedFont &&
+                        app.rebuildRect.GetHeight() >= expectedFont + 2 * ImGui::GetStyle().FramePadding.y - 1,
+                    "Docked action text shrank below automatic font size");
             require(panel->Size.x <= ImGui::GetMainViewport()->WorkSize.x * .43f,
                     "Elastic sidebar did not shrink on viewport resize");
             require(app.recordView.plotVisible &&
                         app.recordView.plotBounds[3] - app.recordView.plotBounds[1] >= 55,
                     "Large-font / small-window controls hid the receiver chart");
+            const auto *wavePane = ImGui::FindWindowByName(label("Curved X-Z wavefield", "曲面 X–Z 波场").c_str());
+            report << "Layout " << sizes[pass % 3][0] << " pass=" << pass << " fields=" << app.parameterFieldsRect.GetHeight()
+                   << " wave=" << app.wavePlotRect.GetHeight() << " scroll=" << (wavePane ? wavePane->ScrollMax.y : -1)
+                   << " records=" << app.recordView.plotBounds[3] - app.recordView.plotBounds[1] << std::endl;
+            require(app.parameterFieldsRect.GetHeight() >= 150 && app.wavePlotRect.GetHeight() >= 60 &&
+                        wavePane && wavePane->ScrollMax.y <= 1 && panel->InnerRect.Contains(app.diagnosticsButtonRect),
+                    "Parameter area, diagnostics shortcut or wavefield legend clipped");
             if (pass == 5) {
                 app.recordView.settings.agc.enabled = true;
                 draw();
@@ -428,6 +593,140 @@ int validateElasticUiUpgrade2D() {
                                           width, height),
                     "Could not capture layout");
         }
+        // Large local text on a small window must keep the last footer action accessible.
+        setLanguage3D(0);
+        SeisWave::Ui::setInterfaceFontSize(16);
+        SeisWave::Ui::setElasticDockFontOverride(28);
+        app.category = 4;
+        for (int frame = 0; frame < 5; ++frame) draw();
+        const auto *narrow = ImGui::FindWindowByName(app.panelTitle(false).c_str());
+        require(narrow && narrow->InnerRect.Contains(app.defaultsRect) &&
+                    narrow->InnerRect.Contains(app.rebuildRect) &&
+                    app.rebuildRect.GetHeight() >= 28 + 2 * ImGui::GetStyle().FramePadding.y - 1 &&
+                    SeisWave::Ui::interfaceFontSize() == 16 && app.parameterFieldsRect.GetHeight() >= 150 &&
+                    app.simulation.parameters() == active && app.simulation.receivers().front().vz == records,
+                "Manual dock font clipped actions, affected global text or changed the simulation");
+        SeisWave::Ui::setElasticDockFontOverride(0);
+        setLanguage3D(1);
+        SeisWave::Ui::setInterfaceFontSize(28);
+        app.category = 0;
+        for (int frame = 0; frame < 5; ++frame) draw();
+        note("PASS: independent dock sizing, fixed action visibility and automatic font cap");
+        // Presets must change only the dock tree, not the active model or the draft.
+        {
+            const auto draft = app.staged;
+            const auto resize = [&](Workbench::LayoutPreset preset, const char *file) {
+                app.chooseLayout(preset);
+                for (int frame = 0; frame < 6; ++frame) draw();
+                require(app.simulation.parameters() == active && app.staged == draft &&
+                        app.simulation.receivers().front().vz == records && app.simulation.step() == step,
+                        "Workspace preset modified the experiment");
+                require(SeisWave::Ui::capture(folder / file, width, height), "Preset capture failed");
+            };
+            const float baseWave = app.wavePlotRect.GetHeight();
+            const float baseRecord = app.recordView.plotBounds[3] - app.recordView.plotBounds[1];
+            resize(Workbench::LayoutPreset::Model, "preset-model.ppm");
+            require(app.category == 0 && app.recordWindow, "Model preset lost the editor");
+            resize(Workbench::LayoutPreset::Wave, "preset-wave.ppm");
+            require(!app.recordWindow && app.category == 3 && app.wavePlotRect.GetHeight() > baseWave + 60,
+                    "Wave preset failed to expand the plot");
+            resize(Workbench::LayoutPreset::Records, "preset-records.ppm");
+            require(ImGui::FindWindowByName(label("Curved X-Z wavefield", "曲面 X–Z 波场").c_str())->ScrollMax.y <= 1,
+                    "Record preset clipped the wave legend");
+            require(app.recordWindow && app.recordView.plotVisible &&
+                    app.recordView.plotBounds[3] - app.recordView.plotBounds[1] > baseRecord + 10,
+                    "Record preset did not enlarge the trace section");
+            app.restoreBeforePreset();
+            for (int frame = 0; frame < 6; ++frame) draw();
+            require(app.category == 0 && app.recordWindow && !app.beforePreset &&
+                    std::abs(app.wavePlotRect.GetHeight() - baseWave) < 10,
+                    "Previous layout was not restored");
+            note("PASS: model, wave and record presets and return to original split");
+        }
+        // The model page may be long. A switch to another category must not inherit its scroll.
+        const auto fieldsWindow = [&]() -> ImGuiWindow * {
+            for (auto *window : ImGui::GetCurrentContext()->Windows)
+                if (window->Active && std::string_view(window->Name).find("##2DParameterFields") != std::string_view::npos)
+                    return window;
+            throw std::runtime_error("Parameter fields window missing");
+        };
+        ImGui::SetScrollY(fieldsWindow(), 96);
+        draw();
+        draw();
+        require(fieldsWindow()->Scroll.y > 40, "Model scroll fixture did not move");
+        app.category = 3;
+        draw();
+        draw();
+        require(fieldsWindow()->Scroll.y < 1, "Display inherited the model scroll offset");
+        app.category = 0;
+        draw();
+        draw();
+        require(fieldsWindow()->Scroll.y > 40, "Lost model scroll offset");
+        ImGui::SetScrollY(fieldsWindow(), 0);
+        draw();
+        const auto press = [&](const ImRect &rect) {
+            const auto position = rect.GetCenter();
+            io.AddMousePosEvent(position.x, position.y);
+            draw();
+            draw();
+            io.AddMouseButtonEvent(0, true);
+            draw();
+            io.AddMouseButtonEvent(0, false);
+            for (int settle = 0; settle < 5; ++settle) draw();
+        };
+        app.staged.cfl = 1;
+        draw();
+        draw();
+        require(app.draftIssue.field == &app.staged.cfl, "Missing draft CFL warning");
+        press(app.issueRect);
+        require(app.category == 2 && app.parameterFieldsRect.Contains(app.invalidFieldRect),
+                "Draft jump did not reveal the advanced CFL editor");
+        require(SeisWave::Ui::capture(folder / "draft-check.ppm", width, height), "Draft capture failed");
+        app.staged.cfl = active.cfl;
+        app.category = 0;
+        draw();
+        draw();
+        require(!app.draftIssue.field && !app.dirty(), "Corrected draft warning remained");
+        note("PASS layout presets, restore, draft CFL jump and correction");
+        press(app.layerButtonRect);
+        require(!ImGui::GetCurrentContext()->OpenPopupStack.empty(), "Wave layer popup did not open");
+        const auto oldPalette = app.modelPalette;
+        const auto originalColor = app.materialColor(.2);
+        const auto originalGeneration = app.waveColorGeneration;
+        press(app.grayBackdropRect);
+        draw();
+        const auto gray = ImGui::ColorConvertU32ToFloat4(app.materialColor(.2));
+        require(app.grayBackdrop && gray.x == gray.y && gray.y == gray.z &&
+                    app.waveColorGeneration > originalGeneration && app.modelPalette == oldPalette,
+                "Gray underlay did not invalidate display colors or changed the model palette");
+        require(SeisWave::Ui::capture(folder / "layers.ppm", width, height), "Layer capture failed");
+        press(app.grayBackdropRect);
+        require(!app.grayBackdrop && app.materialColor(.2) == originalColor &&
+                    app.simulation.parameters() == active && app.simulation.receivers().front().vz == records,
+                "Gray underlay did not restore original color or mutated the session");
+        note("PASS reversible gray material underlay and raw Vz isolation");
+        io.AddKeyEvent(ImGuiKey_Escape, true);
+        draw();
+        io.AddKeyEvent(ImGuiKey_Escape, false);
+        draw();
+        require(ImGui::GetCurrentContext()->OpenPopupStack.empty(), "Layer popup did not close");
+        press(app.diagnosticsButtonRect);
+        const auto *checks = ImGui::FindWindowByName(app.panelTitle(true).c_str());
+        if (checks) report << "Diagnostics active=" << checks->Active << " hidden=" << checks->Hidden
+                           << " scroll=" << checks->Scroll.y << " max=" << checks->ScrollMax.y
+                           << " jump=" << app.jumpToDiagnostics << " revision=" << app.section.revision
+                           << "/" << app.geometryRevision << std::endl;
+        require(SeisWave::Ui::capture(folder / "diagnostics.ppm", width, height), "Diagnostics capture failed");
+        require(checks && checks->Active && !checks->Hidden && checks->Scroll.y > 0 &&
+                    !app.jumpToDiagnostics && app.section.revision == app.geometryRevision,
+                "Diagnostics shortcut failed to reveal the active SEG-Y profile");
+        app.focusParameters = true;
+        draw();
+        draw();
+        require(fieldsWindow()->Active, "Did not return to model controls");
+        require(app.simulation.parameters() == active && app.simulation.receivers().front().vz == records,
+                "View shortcuts modified parameters or samples");
+        note("PASS: independent category scroll, layer popup, diagnostics jump and active profile");
         // Exercise the actual pick button and plot click without rebuilding or changing active
         // records.
         glfwSetWindowSize(runtime.window(), 1600, 1000);
@@ -704,6 +1003,24 @@ int validateElasticUiUpgrade2D() {
                 "Navigation lost source options / density units / internal draft");
         require(restored.importMaterialModel() && restored.staged.density == 2000,
                 "Navigation/reimport doubled density");
+        const auto linked = folder / std::filesystem::path(u8"外部模型.vts");
+        setPath(restored.modelSavePath, linked);
+        require(restored.apply() && restored.saveActiveModel(), restored.error);
+        const auto vpPath = std::string(restored.vpModelPath.data());
+        restored.selectMaterialSource(false);
+        restored.staged.frequency *= 1.1;
+        const auto internal = restored.staged;
+        restored.importedDensityGcc = true;
+        restored.importedModelDx = 5;
+        restored.vpModelPath[0] = 0;
+        setPath(restored.modelPath, linked);
+        require(restored.loadModel() && restored.simulation.step() == 0 && restored.staged.useImportedMaterial &&
+                    restored.importedModelDx == 2 && !restored.importedDensityGcc && restored.staged.density == 2000 &&
+                    std::string(restored.vpModelPath.data()) == vpPath,
+                "External VTS lost paths, spacing or units: " + restored.error);
+        restored.selectMaterialSource(false);
+        require(restored.staged == internal, "Opening an external VTS discarded the internal draft");
+        note("PASS: external SEG-Y VTS reload and internal draft switching");
         note("PASS: elastic module navigation restores internal/external source drafts, source "
              "paths, spacing, density units and reimport semantics");
     }

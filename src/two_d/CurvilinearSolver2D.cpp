@@ -337,6 +337,8 @@ bool Simulation::initialize(const Parameters &requested, std::string &error, Bac
         g.normals.resize(count);
         if(p.attenuation.enabled){g.qp.resize(count);g.qs.resize(count);for(int l=0;l<p.attenuation.mechanisms;++l){s.deltaP[l].resize(count);s.deltaS[l].resize(count);}}
         g.minJacobian = std::numeric_limits<double>::max();
+        g.quality.minJacobian = g.minJacobian;
+        double steepestRise = 0;
         double maxVp = 0, minVs = std::numeric_limits<double>::max(), maxSigma = 0;
         for (int k = 0; k < g.nz; ++k)
             for (int i = 0; i < g.nx; ++i) {
@@ -404,6 +406,34 @@ bool Simulation::initialize(const Parameters &requested, std::string &error, Bac
                 }
                 if (k + 1 < p.nz)
                     g.maxEdge = std::max(g.maxEdge, g.coordinates[q + g.nx][1] - g.coordinates[q][1]);
+                // The current map has vertical columns. The four cell angles are
+                // determined by the top and bottom slopes. Exclude external strips.
+                const int targetX = i - domain.offsetX;
+                if (targetX >= 0 && targetX < logical.nx && k < logical.nz) {
+                    auto &quality = g.quality;
+                    if (g.jacobian[q] < quality.minJacobian) {
+                        quality.minJacobian = g.jacobian[q];
+                        quality.minJacobianNode = {targetX, k};
+                    }
+                    if (targetX + 1 < logical.nx && k + 1 < logical.nz) {
+                        const double a = g.coordinates[q][1], b = g.coordinates[q + 1][1];
+                        const double c = g.coordinates[q + g.nx][1], d = g.coordinates[q + g.nx + 1][1];
+                        const double left = c - a, right = d - b;
+                        require(left > 0 && right > 0, "Nonpositive vertical cell thickness in target grid.");
+                        const double rise = std::max(std::abs(b - a), std::abs(d - c));
+                        if (rise > steepestRise) {
+                            steepestRise = rise;
+                            quality.minAngleCell = {targetX, k};
+                        }
+                        const double upper = std::hypot(p.spacing, b - a), lower = std::hypot(p.spacing, d - c);
+                        const double ratio = std::max({left, right, upper, lower}) /
+                                             std::min({left, right, upper, lower});
+                        if (ratio > quality.maxEdgeRatio) {
+                            quality.maxEdgeRatio = ratio;
+                            quality.maxRatioCell = {targetX, k};
+                        }
+                    }
+                }
                 if (p.absorbing&&p.absorber==Absorber::Sponge) {
                     const int wx = std::min(p.spongeX, p.nx / 3), wz = std::min(p.spongeZ, p.nz / 3);
                     const double x = std::max(0.0, 1.0 - std::min(i, p.nx - 1 - i) / static_cast<double>(wx)),
@@ -412,6 +442,7 @@ bool Simulation::initialize(const Parameters &requested, std::string &error, Bac
                     maxSigma = std::max(maxSigma, s.damping[q]);
                 }
             }
+        g.quality.minAngleDeg = std::atan2(p.spacing, steepestRise) * (180. / std::acos(-1.));
         double cpmlMaxRate=0;
         if(Detail::usesCfsPml(p)){
             const int wx=std::min(p.spongeX,p.nx/3),wz=std::min(p.spongeZ,p.nz/3);

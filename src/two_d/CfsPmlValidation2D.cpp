@@ -122,6 +122,84 @@ void externalRegression(const std::filesystem::path& folder){
     std::cout<<"PASS DEM-only logical coverage / unchanged logical geometry / outer slope continuation / placement warning / memory budget\n";
 }
 Trace run(Parameters p,BackendKind3D backend){Simulation s;std::string e;ComputeSettings3D c;c.cpuThreads=1;check(s.initialize(p,e,backend,c),e);check(s.advance(s.totalSteps(),e),e);check(s.diagnostics().finite&&s.completed(),"Incomplete/nonfinite run");Trace r;r.vz=s.receivers().front().vz;r.dt=s.recordDt();r.time=s.diagnostics().totalStepMs/1000;r.memory=s.diagnostics().cpmlMemoryMiB;r.traction=s.diagnostics().tractionRelative;r.energy=s.diagnostics().energy;return r;}
+// Compare identical physical coordinates, not the same array indices in the
+// padded grid. Even the shortest reference side return takes (220+190)/550 s.
+void externalResiduals(const std::filesystem::path &folder) {
+    const auto device = Seis3D::Curvilinear::selectCudaDevice3D(Seis3D::Curvilinear::queryCudaDevices3D());
+    const auto backend = device.available ? BackendKind3D::Cuda : BackendKind3D::Cpu;
+    auto acquire = [backend](const Parameters &p) {
+        Simulation s;
+        std::string error;
+        ComputeSettings3D settings;
+        settings.cpuThreads = 4;
+        check(s.initialize(p, error, backend, settings), error);
+        check(s.advance(s.totalSteps(), error), error);
+        check(s.diagnostics().finite && s.completed() && s.receivers().size() == 3,
+              "Incomplete external absorption gather");
+        return std::make_pair(s.recordDt(), s.receivers());
+    };
+    std::ofstream csv(folder / "external_residuals.csv");
+    csv << "backend,frequency_hz,spacing_m,width_cells,width_m,offset_m,component,dt_s,"
+           "late_start_s,end_s,ref_peak,late_peak_over_ref_peak,late_l2_over_ref_l2\n"
+        << std::setprecision(17);
+    for (int frequency : {15, 30}) {
+        Parameters p;
+        p.nx = 241; p.nz = 161; p.spacing = .5;
+        p.vp = 550; p.vs = 250; p.density = 1550;
+        p.relief = 0; p.flattenDepth = 28; p.frequency = frequency;
+        p.duration = .5; p.maxSteps = 0; p.cfl = .6;
+        p.sourceX = 120; p.sourceZ = 4; p.forcePerLength = 100;
+        p.receiverStart = 140; p.receiverStride = 20; p.receiverCount = 3;
+        p.receiverDepth = 0; p.sampleIntervalMs = .5;
+        p.absorber = Absorber::CfsPml; p.externalAbsorption = true;
+        constexpr int margin = 320;
+        auto large = p;
+        large.nx += 2 * margin; large.nz += margin;
+        large.sourceX += margin; large.receiverStart += margin;
+        large.spongeX = large.spongeZ = 32;
+        const auto [dt, reference] = acquire(large);
+        double baseline[3][2]{};
+        for (int width : {0, 16, 32}) {
+            p.absorbing = width > 0;
+            p.spongeX = p.spongeZ = std::max(width, 1);
+            const auto [testDt, records] = acquire(p);
+            check(testDt == dt, "External absorption sampling interval changed");
+            double worst = 0;
+            for (int r = 0; r < 3; ++r) {
+                const double offset = (p.receiverStart + r * p.receiverStride - p.sourceX) * p.spacing;
+                check(std::abs(reference[r].position[0] - records[r].position[0] - margin * p.spacing) < 1e-8 &&
+                      std::abs(records[r].position[0] - p.sourceX * p.spacing - offset) < 1e-8 &&
+                      reference[r].position[1] == records[r].position[1], "Receiver geometry mismatch");
+                for (int c = 0; c < 2; ++c) {
+                    const auto &a = c ? records[r].vz : records[r].vx;
+                    const auto &b = c ? reference[r].vz : reference[r].vx;
+                    check(a.size() == b.size() && a.size() * dt >= .499, "External absorption trace length mismatch");
+                    double peak = 0, energy = 0, residual = 0, maxError = 0;
+                    for (std::size_t i = 0; i < b.size(); ++i) {
+                        peak = std::max(peak, std::abs(b[i]));
+                        energy += b[i] * b[i];
+                        if (i * dt < .27) continue;
+                        const double e = a[i] - b[i];
+                        maxError = std::max(maxError, std::abs(e));
+                        residual += e * e;
+                    }
+                    check(peak > 1.e-20 && std::isfinite(residual), "Invalid external absorption normalization");
+                    const double norm = std::sqrt(residual / energy);
+                    csv << (device.available ? "CUDA" : "CPU") << ',' << frequency << ',' << p.spacing
+                        << ',' << width << ',' << width * p.spacing << ',' << offset << ',' << (c ? "Vz" : "Vx")
+                        << ',' << dt << ",0.27," << (a.size()-1)*dt << ',' << peak << ',' << maxError / peak
+                        << ',' << norm << '\n';
+                    if (width == 0) baseline[r][c] = norm;
+                    else check(norm < baseline[r][c], "External CFS-PML failed to reduce late L2 vs no absorber");
+                    worst = std::max(worst, norm);
+                }
+            }
+            csv.flush();
+            check(bool(csv), "Cannot write external residual table");
+            std::cout << "External " << frequency << " Hz, width " << width << " worst L2=" << worst << std::endl;
+        }
+    }
+}
 void audit(const std::filesystem::path& folder){
     const auto availability=Seis3D::Curvilinear::selectCudaDevice3D(Seis3D::Curvilinear::queryCudaDevices3D());const auto backend=availability.available?BackendKind3D::Cuda:BackendKind3D::Cpu;
     std::ofstream csv(folder/"boundary_comparison.csv");csv<<"scenario,boundary,width_cells,peak_residual_ratio,l2_residual_ratio,seconds,pml_MiB,traction_relative,final_energy\n"<<std::setprecision(17);
@@ -150,4 +228,4 @@ void audit(const std::filesystem::path& folder){
     }
 }
 }
-int main(int argc,char** argv){try{const auto folder=std::filesystem::path(SEIS3D_OUTPUT_ROOT)/"validation/cfs-pml-2d";std::filesystem::create_directories(folder);if(argc>1&&std::string(argv[1])=="--audit")audit(folder);else if(argc>1&&std::string(argv[1])=="--external")externalRegression(folder);else regression(folder);std::cout<<"CFS-PML validation PASS\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}
+int main(int argc,char** argv){try{const auto folder=std::filesystem::path(SEIS3D_OUTPUT_ROOT)/"validation/cfs-pml-2d";std::filesystem::create_directories(folder);if(argc>1&&std::string(argv[1])=="--audit")audit(folder);else if(argc>1&&std::string(argv[1])=="--external-residuals")externalResiduals(folder);else if(argc>1&&std::string(argv[1])=="--external")externalRegression(folder);else regression(folder);std::cout<<"CFS-PML validation PASS\n";return 0;}catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}}

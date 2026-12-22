@@ -1,5 +1,6 @@
 #pragma once
 #include "CurvilinearSolver2D.hpp"
+namespace Seis2D::Curvilinear { struct SegyImportProgress; }
 namespace Seis2D::Acoustic {
 using namespace Curvilinear;
 enum class AbsorbingBoundary { Sponge = 0, Cpml = 1 };
@@ -74,7 +75,8 @@ double effectiveRamBudgetMiB(const Options &, const Seis3D::Curvilinear::Backend
 // Conservative allocation-free estimate. Physical validity and free memory are rechecked on rebuild.
 Capacity estimateCapacity(const Options &, const Seis3D::Curvilinear::BackendMemory3D &);
 bool writeModelVts(const Simulation &, const std::filesystem::path &, std::string &);
-bool readModelVts(const std::filesystem::path &, Options &, std::string &);
+bool readModelVts(const std::filesystem::path &, Options &, std::string &,
+                  SegyImportProgress *progress = nullptr);
 bool writePressureSegy(const Simulation &, const std::filesystem::path &, std::string &, bool ieee64 = false);
 bool exportResult(const Simulation &, const std::filesystem::path &, std::string &, bool segyIeee64 = false);
 } // namespace Seis2D::Acoustic

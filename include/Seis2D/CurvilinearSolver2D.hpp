@@ -33,12 +33,22 @@ struct ImportedMaterialGrid {
     int nx{}, nz{};
     double x0{}, z0{}, dx{}, dz{};
     std::string sourceVp, sourceVs, sourceDensity;
+    std::array<std::string, 3> sourceSha256; // Vp, Vs (empty for acoustic-only), density
+    double sourceX0{}, sourceZ0{}; // Before the common first-trace datum shift.
     bool sourceDensityInGPerCm3{true}; // Original file units; density[] is always kg/m3.
     std::vector<float> vp, vs, density;
     // First solid sample depth for each X trace, in the same coordinate system as z0.
     std::vector<float> surfaceDepth;
 };
-struct Parameters {
+// Session-only geometry for repeated edits of a linked grid. The last projection
+// distinguishes an intentional user edit from the rounding of the last spacing.
+struct GridEditTargets {
+    double spacing{}, width{}, bottom{}, shotX{}, burial{}, receiverX{}, receiverEta{}, stride{}, flatten{};
+    int nx{}, nz{}, sx{}, sz{}, rx{}, rz{}, dr{}, count{}, requestedCount{};
+    double appliedFlatten{};
+    bool operator==(const GridEditTargets &) const = default;
+};
+struct SimulationInputs2D {
     Precision precision{Precision::Float64};
     int nx{200}, nz{200};
     double spacing{2.5}, vp{3000}, vs{1700}, density{2200};
@@ -67,9 +77,20 @@ struct Parameters {
     double surfaceDatum{}; // z = datum - elevation; depth is positive downward.
     SurfaceSamples surfaceSamples;
     std::vector<Layer> layers{{20, 1500, 700, 2050}, {50, 2500, 1300, 2250}, {0, 4000, 2300, 2650}};
-    bool operator==(const Parameters &) const = default;
+    bool operator==(const SimulationInputs2D &) const = default;
+};
+// Editing history travels with the UI draft. Only solver inputs participate in
+// equality, so a round trip to an identical grid does not force a new session.
+struct Parameters : SimulationInputs2D {
+    GridEditTargets gridEdit{};
+};
+struct GridQuality2D {
+    // Logical target only, excluding ghost nodes and external absorbers.
+    double minJacobian{}, minAngleDeg{}, maxEdgeRatio{};
+    std::array<int, 2> minJacobianNode{}, minAngleCell{}, maxRatioCell{};
 };
 struct Grid {
+    GridQuality2D quality;
     int nx{}, nz{};
     int modelOffsetX{}; // Storage columns before the logical model, excluding ghost columns.
     double h{}, flattenDepth{}, maxMetric{}, minJacobian{}, maxEdge{};

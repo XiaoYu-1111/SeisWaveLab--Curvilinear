@@ -24,7 +24,8 @@
 namespace SeisWave::Ui {
 namespace {
 float interfaceFont = 22;
-bool showClock=true,showFps=true;
+int elasticDockFont{};
+bool showClock=true,showFps=true,animateHome=true;
 int parameterModes[2]{};
 struct WindowState {
     int width{1600}, height{1000}, x{}, y{};
@@ -43,9 +44,18 @@ void setParameterDisplayMode(int dimension,int mode){if(mode>=0&&mode<=2)paramet
 float interfaceFontSize() {
     return interfaceFont;
 }
+int elasticDockFontOverride() { return elasticDockFont; }
+void setElasticDockFontOverride(int pixels) {
+    if (pixels == 0 || (pixels >= 16 && pixels <= 28))
+        elasticDockFont = pixels;
+}
+float elasticDockFontSize() {
+    return elasticDockFont ? float(elasticDockFont) : std::min(28.f, interfaceFont + 3.f);
+}
 const char *applicationVersion(){return SeisWave::version;}
 bool &systemClockVisible(){return showClock;}
 bool &frameRateVisible(){return showFps;}
+bool &homeWaveMotion(){return animateHome;}
 void saveAppearancePreferences(const std::filesystem::path& destination) {
     const auto file = destination.empty()?outputRoot()/"ui/preferences.cfg":destination;
     const auto folder = file.parent_path();
@@ -60,8 +70,10 @@ void saveAppearancePreferences(const std::filesystem::path& destination) {
         values[key] = value;
     in.close();
     values["font"] = std::to_string(interfaceFontSize());
+    values["elastic_dock_font"] = std::to_string(elasticDockFontOverride());
     values["system_clock"]=showClock?"1":"0";
     values["frame_rate"]=showFps?"1":"0";
+    values["home_wave_motion"]=animateHome?"1":"0";
     values["language"] = std::to_string(Seis3D::Curvilinear::Ui::language3D());
     values["theme"] = std::to_string(Seis3D::Curvilinear::Ui::themeIndex3D());
     values["theme_key"] = Seis3D::Curvilinear::Ui::themeKey3D(Seis3D::Curvilinear::Ui::themeIndex3D());
@@ -96,8 +108,11 @@ bool loadAppearancePreferences(const std::filesystem::path& source) {
         if((key=="parameters_2d"||key=="parameters_3d")&&value==std::floor(value)&&value>=0&&value<=2)setParameterDisplayMode(key=="parameters_2d"?2:3,static_cast<int>(value));
         if(key=="language"&&(value==0||value==1))setLanguage3D(static_cast<int>(value));
         if(key=="font")setInterfaceFontSize(static_cast<float>(value));
+        if(key=="elastic_dock_font" && value>=0 && value<=28 && value==std::floor(value))
+            setElasticDockFontOverride(static_cast<int>(value));
         if(key=="system_clock"&&(value==0||value==1))showClock=value!=0;
         if(key=="frame_rate"&&(value==0||value==1))showFps=value!=0;
+        if(key=="home_wave_motion"&&(value==0||value==1))animateHome=value!=0;
         if(key=="glass_finish"&&(value==0||value==1))setGlassFinish3D(static_cast<int>(value));
         if(key=="glass_strength"&&value>=0&&value<=1)setGlassStrength3D(static_cast<float>(value));
         if(key=="glass_motion"&&(value==0||value==1))setGlassMotion3D(value!=0);

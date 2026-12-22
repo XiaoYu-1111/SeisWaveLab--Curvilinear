@@ -46,11 +46,12 @@ void records(const Simulation &s, const std::filesystem::path &folder, bool fina
     check(writeReceivers(s,folder/(final?"records/receivers_float64.csv":"records/receivers_partial.csv"),error),error);
     if (!final) return;
     const auto &p=s.parameters(); const auto &g=s.grid();
-    const auto source=g.coordinates[g.index((p.sourceX<0?p.nx/2:p.sourceX)+ghost,p.sourceZ+ghost)];
+    const int sx=p.sourceX<0?p.nx/2:p.sourceX;
+    const auto source=g.coordinates[g.modelIndex(sx,p.sourceZ)];
     SeisWave::RecordDataView view; view.dt=s.recordDt(); view.components={"Vx","Vz"};
     for(const auto &r:s.receivers()) {
         SeisWave::TraceView trace; trace.position={r.position[0],0,r.position[1]};
-        trace.source={source[0],0,source[1]}; trace.channels[0]=r.vx; trace.channels[1]=r.vz;
+        trace.source={source[0],0,source[1]}; trace.sourceSurfaceZ=g.coordinates[g.modelIndex(sx,0)][1]; trace.channels[0]=r.vx; trace.channels[1]=r.vz;
         view.traces.push_back(trace);
     }
     SeisWave::SegyExportOptions options;

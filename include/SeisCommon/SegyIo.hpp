@@ -6,7 +6,8 @@ enum class SegyExportProfile { ExactIeee32, ExactIeee64, LegacyIbm32, Compatible
 struct SegyExportOptions {
     SegyExportProfile profile{SegyExportProfile::ExactIeee32};
     double sampleGain{1}; // One constant for all traces. Never a display gain or per-trace normalization.
-    double sampleIntervalSeconds{}; // 0 preserves dt; positive values explicitly resample linearly.
+    double sampleIntervalSeconds{}; // 0 preserves dt. Linear interpolation by default.
+    bool antiAlias{}; // Explicit offline low-pass only when reducing the sampling rate.
 };
 bool writeSegy(const RecordDataView &, int component, const std::filesystem::path &, std::string &error,
                const SegyExportOptions &);

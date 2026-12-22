@@ -1,6 +1,7 @@
 #include "Seis2D/SegyMaterialImport2D.hpp"
 #include "Seis2D/AcousticSolver2D.hpp"
 #include "Seis2D/ModelIo2D.hpp"
+#include "MaterialProfile2D.hpp"
 #include <bit>
 #include <fstream>
 #include <iostream>
@@ -65,6 +66,18 @@ int main(int argc, char **argv) {
         SegyMaterialImportOptions config{2, 2, 0, 0, true};
         check(readSegyMaterialGrid(vp, vs, rho, config, elastic, error), error);
         check(readAcousticSegyMaterialGrid(vp, rho, config, acoustic, error), error);
+        SegyImportProgress monitor;
+        auto guarded = config;
+        guarded.progress = &monitor;
+        monitor.limit = 1;
+        check(!readSegyMaterialGrid(vp, vs, rho, guarded, elastic, error) &&
+                  monitor.bytes.load() > monitor.limit && error.find("budget") != std::string::npos &&
+                  elastic.vp == acoustic.vp, "Memory preflight changed the existing model");
+        monitor.limit = 0;
+        monitor.cancel.store(true);
+        check(!readAcousticSegyMaterialGrid(vp, rho, guarded, acoustic, error) &&
+                  error.find("cancelled") != std::string::npos && elastic.vp == acoustic.vp,
+              "Cancellation changed the existing model");
         check(elastic.vp == acoustic.vp && elastic.density == acoustic.density, "Acoustic/elastic inputs differ");
         check(elastic.density[nx * 10] == 2000 && elastic.vs[nx * 10] == 900, "Density units or IBM decoding wrong");
         Parameters initial, ep, ap;
@@ -94,6 +107,34 @@ int main(int argc, char **argv) {
         bad = *ep.importedMaterial; bad.vp[nx * 20] = std::numeric_limits<float>::quiet_NaN();
         rejected = false; try { validateImportedMaterialGrid(bad, true); } catch (...) { rejected = true; }
         check(rejected, "NaN accepted");
+        // Header mismatches must be rejected before decoding even a malformed
+        // first Vp trace. Destinations remain unchanged on all error paths.
+        const auto badVp = folder / "bad-trace-vp.sgy", shortRho = folder / "short-density.sgy";
+        writeSegy(badVp, 0); writeSegy(shortRho, 2);
+        {
+            std::fstream f(badVp, std::ios::binary | std::ios::in | std::ios::out);
+            std::array<unsigned char, 2> count{}; put16(count.data(), nz - 1);
+            f.seekp(3600 + 114); f.write(reinterpret_cast<const char *>(count.data()), count.size());
+            check(bool(f), "Cannot construct malformed trace fixture");
+        }
+        std::filesystem::resize_file(shortRho, 3600 + (nx - 1) * (240 + nz * 4));
+        const auto preserved = failed;
+        check(!readAcousticSegyMaterialGrid(badVp, shortRho, config, failed, error) &&
+              error.find("No material samples have been decoded") != std::string::npos &&
+              error.find("short-density.sgy") != std::string::npos,
+              "Dimension mismatch did not preempt sample decoding: " + error);
+        check(!readSegyMaterialGrid(badVp, shortRho, rho, config, failed, error) &&
+              error.find("No material samples have been decoded") != std::string::npos,
+              "Elastic Vs mismatch was not caught during preflight");
+        check(!readAcousticSegyMaterialGrid(badVp, rho, config, failed, error) &&
+              error.find("bad-trace-vp.sgy") != std::string::npos &&
+              error.find("Trace 1") != std::string::npos, "Trace failure lacks actionable context");
+        check(!readAcousticSegyMaterialGrid(folder / "missing-vp.sgy", rho, config, failed, error) &&
+              error.find("missing-vp.sgy") != std::string::npos, "Missing file failure lacks path");
+        check(failed.vp == preserved.vp && failed.vs == preserved.vs &&
+              failed.density == preserved.density && failed.surfaceDepth == preserved.surfaceDepth,
+              "Preflight or decoding failure modified destination");
+        std::cout << "PASS header-only component preflight, file / trace error context, destination rollback\n";
         auto before = ep; bad = *ep.importedMaterial; bad.dx = 1000;
         check(!stageSegyMaterialGrid(std::move(bad), ep, false, ep, error) && ep == before, "Staging is not transactional");
         rejected = false; try { validateImportedMaterialExtent(ap, true); } catch (...) { rejected = true; }
@@ -125,6 +166,22 @@ int main(int argc, char **argv) {
               resampled.sourceX == ap.sourceX * 2 && resampled.sourceZ == ap.sourceZ * 2 &&
               resampled.receiverStart == ap.receiverStart * 2 && resampled.receiverStride == ap.receiverStride * 2,
               "Spacing edit changed model extent, source grid, terrain or acquisition distances");
+        for (bool sound : {false,true}) {
+            const auto &start = sound ? ap : ep;
+            Parameters coarse, restored;
+            check(resampleImportedMaterialGrid(start, 3., sound, coarse, error), error);
+            check(resampleImportedMaterialGrid(coarse, start.spacing, sound, restored, error), error);
+            check(restored.nx == start.nx && restored.nz == start.nz && restored.sourceX == start.sourceX &&
+                  restored.sourceZ == start.sourceZ && restored.receiverStride == start.receiverStride &&
+                  restored.receiverStart == start.receiverStart && restored.receiverDepth == start.receiverDepth &&
+                  restored.receiverCount == start.receiverCount && restored.surfaceSamples == start.surfaceSamples,
+                  "Non-integral grid round-trip drifted");
+            check(restored == start, "Spacing edit history made an unchanged simulation dirty");
+            coarse.sourceX = 10;
+            check(coarse != start, "A changed physical model must remain dirty");
+            check(resampleImportedMaterialGrid(coarse, 1., sound, restored, error) && restored.sourceX == 30,
+                  "Explicit source edit was ignored");
+        }
         auto unchanged = resampled;
         for (double h : {0., -1., 100., 1e-12, std::numeric_limits<double>::infinity()})
             check(!resampleImportedMaterialGrid(resampled, h, true, resampled, error) && resampled == unchanged,
@@ -149,6 +206,21 @@ int main(int argc, char **argv) {
             auto p = ep; p.precision = precision;
             Curvilinear::Simulation e;
             check(e.initialize(p, error, backend), "Elastic initialization: " + error);
+            MaterialProfile2D profile;
+            profile.update(p, e.grid(), 0, 0, 1);
+            check(!profile.raw.solid && !profile.target.solid, "Air rendered as material");
+            profile.update(p, e.grid(), 5, 0, 1);
+            check(profile.raw.solid > 0 && profile.raw.solid < nx && profile.raw.solid == profile.target.solid,
+                  "Surface mask missing from comparison");
+            profile.update(p, e.grid(), 26, 0, 1);
+            check(profile.sourceZ == 52 && profile.z == 42 && profile.target.solid == nx &&
+                  profile.raw.low == 1800 && profile.target.high == 1800, "Shallow low speed profile lost");
+            profile.update(p, e.grid(), 34, 0, 1);
+            check(profile.raw.high == 3000 && profile.target.low == 3000, "Horizontal fast layer shifted");
+            profile.update(p, e.grid(), 34, 1, 1);
+            check(profile.raw.low == 900 && profile.target.high == 900, "Vs profile mismatch");
+            profile.update(p, e.grid(), 34, 2, 1);
+            check(profile.raw.low == 2000 && profile.target.high == 2000, "Density profile mismatch");
             auto a = Acoustic::defaultOptions(); a.model = ap; a.model.precision = precision;
             a.backend = backend;
             a.absorberCells = 8; a.compute.cpuThreads = 1;
@@ -168,17 +240,91 @@ int main(int argc, char **argv) {
                 check(s.advance(12, error), error); finiteField(s.pressureSnapshot());
                 const auto vts = folder / "external-acoustic.vts";
                 check(Acoustic::writeModelVts(s, vts, error), error);
-                auto target = a;
-                check(!Acoustic::readModelVts(vts, target, error) && target == a, "VTS silently restored a homogeneous model");
+                auto target = Acoustic::defaultOptions();
+                check(Acoustic::readModelVts(vts, target, error), error);
+                check(target.model.useImportedMaterial && target.model.importedMaterial &&
+                      target.model.importedMaterial->sourceSha256 == ap.importedMaterial->sourceSha256 &&
+                      target.model.surfaceSamples == ap.surfaceSamples && target.propagator == method,
+                      "Acoustic external material reference lost");
+                Acoustic::Simulation restored;
+                check(restored.initialize(target, error) && restored.advance(12, error), error);
+                check(restored.grid().vp == ag.vp && restored.grid().density == ag.density &&
+                      restored.grid().z == ag.z && restored.pressureSnapshot() == s.pressureSnapshot(),
+                      "Restored acoustic model or wavefield differs");
             }
             const auto elasticVts = folder / "external-elastic.vts";
             check(Curvilinear::writeModelVts(e, elasticVts, {}, error), error);
             ModelDocument document;
-            check(!Curvilinear::readModelVts(elasticVts, document, error), "Elastic VTS discarded imported material");
+            check(Curvilinear::readModelVts(elasticVts, document, error), error);
+            SegyImportProgress loadProgress;
+            const auto retained = document.parameters.importedMaterial;
+            loadProgress.cancel = true;
+            check(!Curvilinear::readModelVts(elasticVts, document, error, &loadProgress) &&
+                      error.find("cancelled") != std::string::npos &&
+                      document.parameters.importedMaterial == retained, "Cancelled VTS replaced original material");
+            loadProgress.cancel = false;
+            loadProgress.limit = 1;
+            check(!Curvilinear::readModelVts(elasticVts, document, error, &loadProgress) &&
+                      error.find("budget") != std::string::npos &&
+                      document.parameters.importedMaterial == retained, "VTS metadata budget not enforced");
+            loadProgress.limit = 0;
+            check(Curvilinear::readModelVts(elasticVts, document, error, &loadProgress) &&
+                      loadProgress.bytes > loadProgress.metadataBytes && !loadProgress.readingVts,
+                  "Missing linked SEG-Y progress");
+            loadProgress.limit = loadProgress.bytes - 1;
+            const auto savedGrid = document.parameters.importedMaterial;
+            check(!Curvilinear::readModelVts(elasticVts, document, error, &loadProgress) &&
+                      error.find("budget") != std::string::npos &&
+                      document.parameters.importedMaterial == savedGrid, "Missing cumulative VTS/SEG-Y budget");
+            check(document.parameters.useImportedMaterial && document.parameters.importedMaterial &&
+                  document.parameters.importedMaterial->sourceSha256 == ep.importedMaterial->sourceSha256 &&
+                  document.parameters.importedMaterial->vs == ep.importedMaterial->vs &&
+                  document.parameters.surfaceSamples == p.surfaceSamples, "External elastic grid not restored");
+            Curvilinear::Simulation restored;
+            check(restored.initialize(document.parameters, error, backend) && restored.advance(12, error), error);
             check(e.advance(12, error), error);
+            check(restored.snapshot().fields == e.snapshot().fields, "Restored elastic wavefield differs");
             check(std::isfinite(e.diagnostics().maxVelocity) && e.diagnostics().maxVelocity > 0, "Invalid elastic field");
         }
         }
+        // Save after a source change: fingerprint must describe the imported bytes, not the
+        // replacement on disk. A harmless edit to an extended text header must be detected.
+        const auto linked = folder / "linked-model.vts";
+        Curvilinear::Simulation original;
+        auto cropped = ep;
+        cropped.nx -= 2; cropped.nz -= 3; cropped.flattenDepth = 100.;
+        check(original.initialize(cropped, error), error);
+        {
+            std::fstream f(vp, std::ios::in | std::ios::out | std::ios::binary);
+            f.seekp(3600); f.put('X'); check(bool(f), "Cannot change extended header fixture");
+        }
+        check(Curvilinear::writeModelVts(original, linked, {}, error), error);
+        ModelDocument saved;
+        saved.parameters = ap;
+        check(!Curvilinear::readModelVts(linked, saved, error) && error.find("SHA-256") != std::string::npos &&
+              saved.parameters == ap, "Changed header ignored or destination overwritten");
+        auto acousticSaved = Acoustic::defaultOptions();
+        const auto originalOptions = acousticSaved;
+        check(!Acoustic::readModelVts(folder / "external-acoustic.vts", acousticSaved, error) &&
+              error.find("SHA-256") != std::string::npos && acousticSaved == originalOptions,
+              "Changed source accepted by acoustic reader");
+        writeSegy(vp, 0, false, false, true);
+        check(Curvilinear::readModelVts(linked, saved, error), error);
+        check(saved.parameters.nx == cropped.nx && saved.parameters.nz == cropped.nz &&
+              saved.parameters.flattenDepth == 100., "Restoring resized the cropped model");
+        const auto moved = folder / "relocated";
+        std::filesystem::create_directories(moved);
+        const auto copy = std::filesystem::copy_options::overwrite_existing;
+        std::filesystem::copy_file(linked, moved / "linked.vts", copy);
+        std::filesystem::copy_file(vs, moved / "vs.sgy", copy);
+        std::filesystem::remove(vs);
+        const auto preservedModel = saved.parameters;
+        check(!Curvilinear::readModelVts(linked, saved, error) && error.find("vs.sgy") != std::string::npos &&
+              saved.parameters == preservedModel, "Missing Vs silently accepted");
+        check(Curvilinear::readModelVts(moved / "linked.vts", saved, error), error);
+        check(saved.parameters.importedMaterial->vs == ep.importedMaterial->vs, "Moved material differs");
+        writeSegy(vs, 1, false, true);
+        std::cout << "PASS linked VTS reload, source hash changes / missing Vs / relocation / crop / wavefields\n";
         std::cout << "PASS CPU" << (cuda.available ? " / CUDA" : "") << " SEG-Y air mask / density / IBM / extended header / physical horizons / transactional errors / shared geometry & materials / P1 & DRP / FP32 & FP64 / VTS guard\n";
         return 0;
     } catch (const std::exception &e) { std::cerr << "FAIL: " << e.what() << '\n'; return 1; }

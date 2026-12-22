@@ -56,4 +56,26 @@ inline MemoryBudget memoryBudget(const Parameters &p, BackendKind3D kind) {
                            scalar
                  : 0};
 }
+
+// Planning estimate for the overlap of two sessions. Do not compare the sum with free RAM:
+// the active session and loaded SEG-Y arrays have already been allocated.
+inline double materialStorage(const Parameters &p) {
+    if (!p.importedMaterial) return 0;
+    const auto &m = *p.importedMaterial;
+    return double(m.vp.capacity() + m.vs.capacity() + m.density.capacity() +
+                  m.surfaceDepth.capacity()) * sizeof(float);
+}
+inline MemoryBudget rebuildBudget(const Parameters &draft, BackendKind3D backend,
+                                  const Parameters *active, BackendKind3D activeBackend) {
+    auto total = memoryBudget(draft, backend);
+    total.hostBytes += materialStorage(draft);
+    if (active) {
+        const auto previous = memoryBudget(*active, activeBackend);
+        total.hostBytes += previous.hostBytes;
+        total.deviceBytes += previous.deviceBytes;
+        if (draft.importedMaterial != active->importedMaterial)
+            total.hostBytes += materialStorage(*active);
+    }
+    return total;
+}
 } // namespace Seis2D::Curvilinear::Detail

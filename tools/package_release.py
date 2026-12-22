@@ -1,6 +1,6 @@
 """Stage/finalize a Windows release, keeping every generated file in outer out.
 
-Uses the current working tree, never git archive of an older committed revision.
+Packages tracked files from a clean checkout and records the exact Git revision.
 No compiler, driver, Python environment or private simulation data is redistributed.
 """
 from __future__ import annotations
@@ -12,6 +12,7 @@ import shutil
 import struct
 import subprocess
 import zipfile
+from urllib.parse import quote, unquote
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from project_version import project_version
@@ -35,7 +36,7 @@ def copy(src: Path, dst: Path) -> None:
     shutil.copy2(src, dst)
 
 def git(*args: str) -> str:
-    return subprocess.check_output(['git', '-C', str(REPO), *args]).decode('utf-8').strip()
+    return subprocess.check_output(['git', '-C', str(REPO), '--no-optional-locks', *args]).decode('utf-8').rstrip('\n')
 
 def pe_imports(path: Path) -> list[str]:
     """Read PE32/PE32+ import names without a third-party Python dependency."""
@@ -70,7 +71,35 @@ def manifests(folder: Path) -> None:
         {'path': p.relative_to(folder).as_posix(), 'bytes': p.stat().st_size, 'sha256': sha(p)} for p in files
     ], ensure_ascii=False, indent=2))
 
+def portable_links(folder: Path, commit: str) -> None:
+    """Keep shipped topics local. Link source-only references to the exact commit."""
+    github = f'https://github.com/XiaoYu-1111/SeisWaveLab--Curvilinear/blob/{commit}/'
+    pattern = re.compile(r'(!?\[[^\]\n]*\]\()([^\n)]+)(\))')
+    for page in folder.rglob('*.md'):
+        original = REPO/page.relative_to(folder)
+        if not original.is_file():
+            continue
+        def link(match):
+            name, sep, fragment = match[2].partition('#')
+            if not name or name.startswith(('https:', 'http:', 'mailto:')):
+                return match[0]
+            target = (page.parent/unquote(name)).resolve()
+            if target.is_relative_to(folder) and target.is_file():
+                return match[0]
+            source = (original.parent/unquote(name)).resolve()
+            if source.is_file() and source.is_relative_to(REPO):
+                return match[1]+github+quote(source.relative_to(REPO).as_posix())+sep+fragment+match[3]
+            return match[0]
+        text=page.read_text(encoding='utf-8')
+        updated=pattern.sub(link,text)
+        if updated!=text:
+            write(page,updated)
+
 def stage(args, root: Path, version: str) -> None:
+    if git('status','--porcelain','--untracked-files=all'):
+        raise RuntimeError('Commit or set aside pending changes before packaging a release.')
+    commit = git('rev-parse','HEAD')
+    files = sorted(p for p in git('ls-files','-z').split('\0') if p)
     runtime_versions={}
     for executable in [PRODUCT,'SeisWaveLab_MASW']:
         actual=subprocess.check_output([str(OUT/'bin/Release'/(executable+'.exe')),'--version'],text=True).strip()
@@ -84,11 +113,13 @@ def stage(args, root: Path, version: str) -> None:
     binary = OUT/'bin/Release'
     for name in [f'{PRODUCT}.exe', 'SeisWaveLab_MASW.exe', 'glfw3.dll', 'glew32.dll', 'cudart64_12.dll']:
         copy(binary/name, portable/name)
-    for name in ['shaders', 'examples', 'licenses']:
+    for name in ('shaders','examples','licenses'):
         shutil.copytree(binary/name, portable/name)
-    shutil.copytree(REPO/'docs', portable/'docs')
-    for name in ['LICENSE', 'README.md', 'THIRD_PARTY_NOTICES.md']:
-        copy(REPO/name, portable/name)
+    for name in files:
+        if name.startswith('docs/') or name in {'LICENSE','README.md','THIRD_PARTY_NOTICES.md',
+                                               'CHANGELOG.md','VERSION','resources/icons/seis3d.png'}:
+            copy(REPO/name, portable/name)
+    portable_links(portable, commit)
     redist = args.vc_redist_root
     for p in (redist/'x64/Microsoft.VC143.CRT').glob('*.dll'):
         copy(p, portable/p.name)
@@ -98,7 +129,7 @@ def stage(args, root: Path, version: str) -> None:
     write(portable/'portable.flag', 'Portable distribution: write preferences and results to adjacent userdata.\n')
     for label, flag in [('Start', ''), ('Start-2D', '--2d'), ('Start-3D', '--3d')]:
         write(portable/(label+'.cmd'), f'@echo off\ncd /d "%~dp0"\nstart "" "%~dp0{PRODUCT}.exe" {flag}\n')
-    write(portable/'README_使用说明.md', f'''# SeisWave Lab · Curvilinear v{version}
+    write(portable/'01_使用说明.md', f'''# SeisWave Lab · Curvilinear v{version}
 
 解压整个文件夹到可写目录，双击 Start.cmd 或 {PRODUCT}.exe。
 Start-2D.cmd / Start-3D.cmd 直接进入相应工作区。
@@ -108,14 +139,12 @@ Start-2D.cmd / Start-3D.cmd 直接进入相应工作区。
 - 已包含 GLFW、GLEW、CUDA runtime 和 Microsoft C++ / OpenMP app-local 运行库。
 - 若系统仍提示运行库错误，可手动运行 prerequisites/vc_redist.x64.exe。
 - 首次运行在旁边创建 userdata，界面偏好、默认导出与日志均在其中；不会使用开发机 D 盘路径。
-- 文档入口 docs/用户指南.md；示例位于 examples/elevation；着色器在 shaders。
+- 文档入口 docs/01_入门与操作/01_用户指南.md；示例位于 examples/elevation；着色器在 shaders。
 - 应用退出后可整体移动目录。不要只复制 EXE，也不要直接在 ZIP 预览中运行。
 - 这是免安装便携包，不会注册 Windows 服务、修改 PATH 或安装显卡驱动。
 
-对应完整源码请下载同一 Release 的 Source.zip。LICENSE 和 licenses 保留项目及第三方许可。
+完整源码见同版本的 Source.zip。LICENSE 和 licenses 保留项目及第三方许可。
 ''')
-    tracked = subprocess.check_output(['git', '-C', str(REPO), 'ls-files', '-z', '--cached', '--others', '--exclude-standard']).decode('utf-8').split('\0')
-    files = sorted(set(p for p in tracked if p))
     for name in files:
         p = REPO/name
         if not p.is_file():
@@ -141,7 +170,7 @@ Their license files are included. SDKs do not include MSVC, Windows SDK or CUDA 
 For upstream library source, use the official project links above.
 ''')
     write(source/'Build-Windows.cmd', f'@echo off\ncall "%~dp0{PRODUCT}\\tools\\build_windows_release.cmd" %*\nexit /b %errorlevel%\n')
-    write(source/'README_重新构建.md', f'''# SeisWave Lab · Curvilinear v{version} 源码重建包
+    write(source/'01_重新构建.md', f'''# SeisWave Lab · Curvilinear v{version} 源码重建包
 
 完整保留项目源码、CMake 配置、着色器、图标、示例、文档、Notebook、基准程序、第三方源码与许可。
 dependencies/windows 包含本次使用的 GLFW 3.4 / GLEW 2.1.0 x64 SDK；无需原开发机 D 盘依赖目录。
@@ -153,7 +182,7 @@ dependencies/windows 包含本次使用的 GLFW 3.4 / GLEW 2.1.0 x64 SDK；无�
 3. CUDA 版本：先安装与 MSVC 兼容的 CUDA Toolkit 12.8+，在终端执行 `Build-Windows.cmd cuda`。
 4. 主程序位于 `out/bin/Release/{PRODUCT}.exe`，源码文件夹内不会创建构建缓存。
 
-可直接用 VS 打开 {PRODUCT}，按 docs/构建指南.md 配置 SDK 路径；辅助构建脚本会自动使用相对 dependencies 路径。
+可直接用 VS 打开 {PRODUCT}，按 docs/05_构建与发布/02_构建指南.md 配置 SDK 路径；辅助构建脚本会自动使用相对 dependencies 路径。
 CUDA 架构默认包含 sm_75 / sm_86 / sm_89 / sm_120 与 compute_75 PTX；较旧 Toolkit 需要缩减目标。
 
 构建全部验证目标：`cmake --build out/build/x64-Release --parallel 4`。
@@ -168,8 +197,8 @@ BUILD_INFO.json 标识本次基准提交和工作区快照；FILE_MANIFEST.json 
         'product': PRODUCT, 'version': version,
         'version_source': 'VERSION', 'runtime_versions': runtime_versions,
         'created_at': datetime.now(timezone(timedelta(hours=8))).isoformat(),
-        'base_git_commit': git('rev-parse', 'HEAD'),
-        'git_working_tree_modified': bool(git('status', '--porcelain')),
+        'base_git_commit': commit,
+        'git_working_tree_modified': False,
         'source_tree_sha256': source_fingerprint, 'source_file_count': len(files),
         'configuration': 'Release', 'platform': 'Windows x64',
         'precision': '2D selectable Float32/Float64; acoustic default Float32; elastic and 3D default Float64',
@@ -178,6 +207,8 @@ BUILD_INFO.json 标识本次基准提交和工作区快照；FILE_MANIFEST.json 
         'runtime_output': 'portable.flag => executable directory/userdata',
         'note': 'Exact source inventory and hashes are recorded; public releases must use the clean tagged commit.',
     }
+    if git('rev-parse','HEAD') != commit or git('status','--porcelain','--untracked-files=all'):
+        raise RuntimeError('Repository changed while staging')
     for folder in [portable, source]:
         write(folder/'BUILD_INFO.json', json.dumps(info, ensure_ascii=False, indent=2))
         manifests(folder)
@@ -196,14 +227,23 @@ BUILD_INFO.json 标识本次基准提交和工作区快照；FILE_MANIFEST.json 
     write(root/'STAGE.json', json.dumps({'version': version,'portable': portable.name,'source': source.name},indent=2))
     print(json.dumps({'staged': str(root),'portable': str(portable),'source': str(source),'source_files':len(files),'missing_dlls':[]},ensure_ascii=False))
 
-def finalize(root: Path) -> None:
+def finalize(root: Path, version: str) -> None:
     info = json.loads((root/'STAGE.json').read_text(encoding='utf-8'))
+    if info['version'] != version:
+        raise RuntimeError('Staged version no longer matches VERSION')
     archives = []
     for key in ['portable','source']:
-        folder = root/info[key]
+        folder = (root/info[key]).resolve()
+        if folder.parent != root:
+            raise ValueError('Staging directory must stay inside output')
+        build = json.loads((folder/'BUILD_INFO.json').read_text(encoding='utf-8'))
+        if build['base_git_commit'] != git('rev-parse','HEAD') or build['version'] != version:
+            raise RuntimeError('Staged files must match the current commit and version')
         inventory = json.loads((folder/'FILE_MANIFEST.json').read_text(encoding='utf-8'))
         for entry in inventory:
-            p=folder/entry['path']
+            p=(folder/entry['path']).resolve()
+            if not p.is_relative_to(folder):
+                raise ValueError('Manifest path escapes package directory')
             if sha(p)!=entry['sha256']:raise RuntimeError(f'Staged file changed: {p}')
         archive = root/(folder.name+'.zip')
         with zipfile.ZipFile(archive,'w',compression=zipfile.ZIP_DEFLATED,compresslevel=6) as z:
@@ -228,7 +268,7 @@ def main() -> None:
     if not root.is_relative_to(OUT.resolve()) or root==OUT.resolve():
         p.error('Release output must be a new subdirectory inside this workspace out.')
     version=project_version()
-    if args.finalize:finalize(root)
+    if args.finalize:finalize(root,version)
     else:
         if not all([args.glfw_root,args.glew_root,args.vc_redist_root,args.cuda_root]):p.error('Stage requires all four SDK/runtime roots.')
         stage(args,root,version)

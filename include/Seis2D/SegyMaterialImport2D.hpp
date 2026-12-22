@@ -1,13 +1,25 @@
 #pragma once
 #include "CurvilinearSolver2D.hpp"
 #include <filesystem>
+#include <atomic>
+#include <cstdint>
 #include <algorithm>
 #include <cmath>
 
 namespace Seis2D::Curvilinear {
+// One reader owns the monitor for the duration of a load. The UI may cancel or poll.
+struct SegyImportProgress {
+    std::atomic<bool> cancel{};
+    std::atomic<int> percent{};
+    std::atomic<bool> readingVts{};
+    std::uint64_t metadataBytes{}; // Worker only, retained while resolving referenced materials.
+    std::atomic<std::uint64_t> bytes{};
+    std::uint64_t limit{}; // Zero means available memory is unknown.
+};
 struct SegyMaterialImportOptions {
     double dx{5.0}, dz{5.0}, x0{}, z0{};
     bool densityInGPerCm3{true};
+    SegyImportProgress *progress{};
 };
 bool readSegyMaterialGrid(const std::filesystem::path &vpPath, const std::filesystem::path &vsPath,
                           const std::filesystem::path &densityPath,
@@ -15,11 +27,11 @@ bool readSegyMaterialGrid(const std::filesystem::path &vpPath, const std::filesy
 bool readAcousticSegyMaterialGrid(const std::filesystem::path &vpPath,
                                   const std::filesystem::path &densityPath,
                                   const SegyMaterialImportOptions &, ImportedMaterialGrid &, std::string &error);
-void validateImportedMaterialGrid(const ImportedMaterialGrid &, bool requireShear);
-void validateImportedMaterialExtent(const Parameters &, bool requireShear);
+void validateImportedMaterialGrid(const ImportedMaterialGrid &, bool requireShear, SegyImportProgress *progress = nullptr);
+void validateImportedMaterialExtent(const Parameters &, bool requireShear, SegyImportProgress *progress = nullptr);
 // Transactional staging. Both solvers use the first trace as their local datum.
 bool stageSegyMaterialGrid(ImportedMaterialGrid &&, const Parameters &, bool acoustic,
-                          Parameters &destination, std::string &error, double computeSpacing = 0);
+                          Parameters &destination, std::string &error, double computeSpacing = 0, SegyImportProgress *progress = nullptr);
 // Change computation sampling while retaining source geometry/materials and target extent.
 bool resampleImportedMaterialGrid(const Parameters &, double spacing, bool acoustic,
                                   Parameters &destination, std::string &error);

@@ -1,4 +1,5 @@
 #include "Seis2D/ModelIo2D.hpp"
+#include "SegyModelReference2D.hpp"
 #include "SeisCommon/SegyIo.hpp"
 #include <algorithm>
 #include <cmath>
@@ -31,7 +32,29 @@ Parameters fixture() {
     p.source.direction = {2, 0, 3};
     return p;
 }
+void checkStreamCancellation() {
+    SegyImportProgress monitor;
+    VtsReadTracker tracker(&monitor);
+    tracker.points(16384);
+    const auto checkpoint = tracker.block(16384);
+    std::string values;
+    for (int i = 0; i < 16384; ++i) values += "1 ";
+    std::istringstream input(values + "</DataArray>");
+    bool stopped = false;
+    try {
+        SeisWave::VtsModel::readArray(input, R"(<DataArray Name="Vp" type="Float64" format="ascii">)",
+                                    nullptr, 16384, false, false, [&](std::size_t n) {
+            checkpoint(n);
+            if (n == 0) monitor.cancel = true;
+        });
+    } catch (const std::runtime_error &e) {
+        stopped = std::string(e.what()).find("cancelled") != std::string::npos;
+    }
+    check(stopped && input.tellg() > 0 && input.tellg() < std::streamoff(values.size()),
+          "VTS reader did not interrupt a partially consumed point array");
+}
 void roundTrip(const std::filesystem::path &out) {
+    checkStreamCancellation();
     std::string error;
     ComputeSettings3D settings; settings.cpuThreads = 1;
     for (int mode = 0; mode < 3; ++mode) {

@@ -3,6 +3,7 @@
 #include "AppRuntime.hpp"
 #include "CommandStrip2D.hpp"
 #include "GridDisplay2D.hpp"
+#include "FileInputPath.hpp"
 #include "InitialModel2D.hpp"
 #include "MenuWidgets.hpp"
 #include "ModelEditor2D.hpp"
@@ -13,7 +14,7 @@
 #include "ScalarLegendStrip.hpp"
 #include "Seis2D/AcousticSolver2D.hpp"
 #include "Seis2D/ModelIo2D.hpp"
-#include "Seis2D/SegyMaterialImport2D.hpp"
+#include "../SegyImportTask2D.hpp"
 #include "Seis2D/SurfaceSurvey2D.hpp"
 #include "SeisCommon/BackgroundRunner.hpp"
 #include "SeisCommon/SegyIo.hpp"
@@ -280,6 +281,61 @@ struct Workspace {
             acousticInternalTerrainDraft = modelEditor.terrainState();
         }
     }
+    struct LoadedModel { Options options; bool elastic{}; };
+    SeisWave::Ui::ModelReadTask2D<LoadedModel> modelTask;
+    bool beginModelRead() {
+        if (materialTask.busy() || modelTask.busy()) return false;
+        const auto file = SeisWave::Ui::parseFileInputPath(modelPath.data());
+        if (!file) { error = file.message(language3D() != 0); return false; }
+        running = false;
+        worker.cancel();
+        return modelTask.start([file = file.value, current = options](
+            SegyImportProgress &state, LoadedModel &result, std::string &message) {
+            if (Acoustic::readModelVts(file, result.options, message, &state)) return true;
+            if (state.cancel.load()) return false;
+            Curvilinear::ModelDocument doc;
+            std::string second;
+            if (!Curvilinear::readModelVts(file, doc, second, &state)) {
+                message += " / " + second;
+                return false;
+            }
+            result.elastic = true;
+            result.options = current;
+            result.options.model = std::move(doc.parameters);
+            result.options.model.attenuation.enabled = false;
+            result.options.compute = doc.compute;
+            result.options.compute.cudaDevice = -1;
+            result.options.backend = doc.backend;
+            return true;
+        }, error);
+    }
+    void completeModelRead() {
+        LoadedModel loaded;
+        if (!modelTask.take(loaded, error)) {
+            if (modelTask.cancelled()) status = l("VTS load cancelled.", "已取消载入 VTS，原模型和记录保留。");
+            return;
+        }
+        stageSavedModel(loaded.options);
+        status = loaded.elastic
+            ? l("Elastic model staged. Q disabled, Vs unused. Review acquisition before applying.",
+                "已载入弹性模型草稿，已关闭 Q，保留 Vs 但不参与计算。请核对炮检位置后应用。")
+            : l("Model loaded. Apply to rebuild.", "模型已载入，请应用参数重建。");
+    }
+    void stageSavedModel(const Options &next) {
+        if (options.model.useImportedMaterial) externalMaterialDraft = options.model;
+        else {
+            internalMaterialDraft = options.model;
+            internalTerrainDraft = modelEditor.terrainState();
+        }
+        options = next;
+        clearTerrainPreset();
+        restoreImportControlsFromModel();
+        backend = static_cast<int>(options.backend);
+        precision = options.model.precision == Precision::Float32 ? 1 : 0;
+        nextCapacityRefresh = 0;
+        fit = true;
+        error.clear();
+    }
     void restoreImportControlsFromModel() {
         if (!options.model.useImportedMaterial || !options.model.importedMaterial) return;
         const auto &m = *options.model.importedMaterial;
@@ -314,13 +370,25 @@ struct Workspace {
         modelEditor.terrainPreset = -1;
         modelEditor.terrainPresetSource.clear();
     }
-    bool importMaterialModel() {
-        ImportedMaterialGrid grid;
+    SeisWave::Ui::SegyImportTask2D materialTask;
+    bool importMaterialModel(bool background = false) {
         const SegyMaterialImportOptions config{importedDx, importedDz, 0, 0, importedDensityGcc};
-        if (!readAcousticSegyMaterialGrid(path(vpModelPath.data()), path(densityModelPath.data()),
-                                          config, grid, error)) return false;
+        const auto vp = SeisWave::Ui::parseFileInputPath(vpModelPath.data());
+        const auto density = SeisWave::Ui::parseFileInputPath(densityModelPath.data());
+        if (!vp || !density) {
+            error = (!vp ? vp : density).message(language3D() != 0);
+            return false;
+        }
+        if (!materialTask.start({vp.value, {}, density.value, config, importedComputeSpacing, true},
+                                options.model, error)) return false;
+        return background || completeMaterialImport();
+    }
+    bool completeMaterialImport() {
         Parameters next;
-        if (!stageSegyMaterialGrid(std::move(grid), options.model, true, next, error, importedComputeSpacing)) return false;
+        if (!materialTask.take(next, error)) {
+            if (materialTask.cancelled()) status = l("SEG-Y import cancelled.", "已取消 SEG-Y 导入。");
+            return false;
+        }
         modelEditor.fitAcquisition(next);
         if (!options.model.useImportedMaterial) {
             internalMaterialDraft = options.model;
@@ -388,7 +456,7 @@ struct Workspace {
             ImGui::TextWrapped("%s", l("Source dx/dz describe the file and take effect on load. Compute h is independent; smaller h resamples without adding source information.",
                 "原始 dx/dz 是文件实际采样间距，修改后重新载入才生效。计算间距 h 可独立设置；加密网格不会增加原始模型信息。"));
             ImGui::Checkbox(l("Density in g/cm3 (otherwise kg/m3)", "密度为 g/cm³（关闭则为 kg/m³）"), &importedDensityGcc);
-            if (ImGui::Button(l("Load SEG-Y materials", "载入 SEG-Y 物性模型"))) importMaterialModel();
+            if (ImGui::Button(l("Load SEG-Y materials", "载入 SEG-Y 物性模型"))) importMaterialModel(true);
             ImGui::TextWrapped("%s", l("Matching zero prefixes define air. Terrain follows the first solid sample; materials use physical depth. Q is not imported.",
                 "两文件连续零值前缀表示空气；首个有效样点确定地表，物性按物理深度采样，保持原始水平层位。不导入Q值。"));
             ImGui::TreePop();
@@ -878,38 +946,12 @@ struct Workspace {
             parameterGroup(l("Model files", "模型文件"), ImGuiTreeNodeFlags_DefaultOpen)) {
             ImGui::SetNextItemWidth(-1);
             ImGui::InputText("##acousticModel", modelPath.data(), modelPath.size());
+            ImGui::TextWrapped("%s", l("Linked Vp and density files are checked against SHA-256.",
+                                       "载入外部模型时将校验 Vp 和密度源文件的 SHA-256。"));
             if (ImGui::Button(l("Browse model", "选择模型")))
                 browse(modelPath, false);
             ImGui::SameLine();
-            if (ImGui::Button(l("Load model", "载入模型"))) {
-                Options next;
-                std::string first;
-                if (Acoustic::readModelVts(path(modelPath.data()), next, first)) {
-                    options = next;
-                    modelEditor.terrainPreset = -1;
-                    modelEditor.terrainPresetSource.clear();
-                    backend = static_cast<int>(next.backend);
-                    precision = next.model.precision == Precision::Float32 ? 1 : 0;
-                    error.clear();
-                } else {
-                    Curvilinear::ModelDocument doc;
-                    if (Curvilinear::readModelVts(path(modelPath.data()), doc, error)) {
-                        options.model = doc.parameters;
-                        modelEditor.terrainPreset = -1;
-                        modelEditor.terrainPresetSource.clear();
-                        options.model.attenuation.enabled = false;
-                        options.compute = doc.compute;
-                        options.compute.cudaDevice = -1;
-                        backend = static_cast<int>(doc.backend);
-                        precision = doc.parameters.precision == Precision::Float32 ? 1 : 0;
-                        status = l("Elastic model loaded as acoustic; Q disabled, Vs retained but not used. "
-                                   "Review depths and receiver positions.",
-                                   "弹性模型已作为声学模型载入；关闭 Q，保留 Vs "
-                                   "但不参与计算，请核对深度及接收位置。");
-                    } else
-                        error = first + " / " + error;
-                }
-            }
+            if (ImGui::Button(l("Load model", "载入模型"))) beginModelRead();
             ImGui::SetNextItemWidth(-1);
             ImGui::BeginDisabled(options.model.useImportedMaterial);
             ImGui::InputText("##acousticSurface", surfacePath.data(), surfacePath.size());
@@ -1270,6 +1312,7 @@ struct Workspace {
             SeisWave::TraceView trace;
             trace.position = {positions[r].position[0], 0, positions[r].position[1]};
             trace.source = {g.x[source], 0, g.z[source]};
+            trace.sourceSurfaceZ = g.z[p.sourceX];
             trace.channels[0] = recordSamples[r];
             data.traces.push_back(trace);
         }
@@ -1958,7 +2001,11 @@ void verifyInteractions(Workspace &app, SeisWave::Ui::AppRuntime &runtime,
     const auto internal = app.options.model;
     const auto internalTerrain = app.modelEditor.terrainState();
     const auto activeBeforeImport = app.simulation.options().model;
-    require(app.importMaterialModel() && app.options.model.useImportedMaterial, "Acoustic SEG-Y UI import failed: " + app.error);
+    require(app.importMaterialModel(true), app.error);
+    const auto importDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (app.materialTask.busy() && std::chrono::steady_clock::now() < importDeadline) render();
+    require(!app.materialTask.busy() && app.options.model.useImportedMaterial,
+            "Acoustic SEG-Y UI import failed: " + app.error);
     const auto imported = app.options.model;
     require(app.simulation.options().model == activeBeforeImport, "Import mutated active solver before apply");
     app.chrome.category = 0;
@@ -1994,6 +2041,36 @@ void verifyInteractions(Workspace &app, SeisWave::Ui::AppRuntime &runtime,
                 app.options.model.spacing == 1, "Source switch reset loaded sampling to 5m");
     require(app.importMaterialModel() && app.options.model.spacing == 1 && app.options.model.nx == 81,
             "Reimport reset custom computation spacing to source dx");
+    const auto acousticFile = importFolder / "linked-acoustic.vts";
+    require(Acoustic::writeModelVts(app.simulation, acousticFile, app.error), app.error);
+    require(app.simulation.advance(3, app.error), app.error);
+    app.accept(app.publish());
+    const auto originalModel = app.options.model;
+    const auto originalFrame = app.simulation.pressureSnapshot();
+    const auto finishRead = [&] {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (app.modelTask.busy() && std::chrono::steady_clock::now() < deadline) render();
+        require(!app.modelTask.busy(), "Acoustic VTS read stalled");
+    };
+    fillPath(app.modelPath, acousticFile);
+    require(app.beginModelRead(), app.error);
+    app.modelTask.cancel();
+    finishRead();
+    require(app.error.empty() && app.options.model == originalModel &&
+                app.simulation.pressureSnapshot() == originalFrame, "Cancelled VTS changed acoustic state");
+    fillPath(app.modelPath, importFolder / "absent.vts");
+    require(app.beginModelRead(), app.error);
+    finishRead();
+    require(!app.error.empty() && app.options.model == originalModel &&
+                app.simulation.pressureSnapshot() == originalFrame, "Failed VTS changed acoustic state");
+    fillPath(app.modelPath, acousticFile);
+    app.options.model.frequency += 1;
+    require(app.beginModelRead(), app.error);
+    finishRead();
+    require(app.error.empty() && app.options.model.frequency == originalModel.frequency &&
+                app.options.model.importedMaterial && app.options.model.spacing == 1 &&
+                app.simulation.pressureSnapshot() == originalFrame && app.shown.step == 3,
+            "Acoustic VTS did not restore draft only");
     const auto afterReimport = app.options.model;
     require(!app.resampleMaterial(0) && app.options.model == afterReimport, "Failed spacing edit changed pending model");
     app.error.clear();
@@ -2009,7 +2086,7 @@ void verifyInteractions(Workspace &app, SeisWave::Ui::AppRuntime &runtime,
     std::filesystem::create_directories(folder);
     std::ofstream(folder / "ui-interactions.txt")
         << "PASS: Space pause/run + background progression; N single step + pending input apply; C "
-           "fields/timer; "
+           "fields/timer; background VTS read, cancel, missing file and linked draft restoration; "
            "Q/Shift-Q + W/E + G/B; R fit + F layout + F1/Esc help; text/menu/Ctrl shortcut suppression; "
            "completed-run restart; equal physical X/Z + full target coverage in 3 sizes; terrain "
            "source/receiver markers; failed "
@@ -2063,6 +2140,8 @@ int runWorkbench(bool smoke) {
         app.dock();
         app.controls();
         app.modelEditor.modelDialogs();
+        if (app.modelTask.draw(language3D() != 0)) app.completeModelRead();
+        if (app.materialTask.draw(language3D() != 0)) app.completeMaterialImport();
         app.summary();
         app.shortcuts();
         if (app.fit)

@@ -13,36 +13,59 @@ namespace SeisWave::Ui {
 inline const char *parameterLabel2D(const char *en, const char *zh) {
     return Seis3D::Curvilinear::Ui::language3D() ? zh : en;
 }
+// Mutually exclusive choices share one selection treatment across themes.
+inline bool parameterChoice2D(const char *caption, bool selected, float width) {
+    using namespace Seis3D::Curvilinear::Ui;
+    const auto &theme = palette3D();
+    const auto tint = [&](float amount) {
+        const auto a = theme.panel, b = theme.accent;
+        return ImVec4(a.x + (b.x-a.x)*amount, a.y + (b.y-a.y)*amount, a.z + (b.z-a.z)*amount, 1);
+    };
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.f);
+    ImGui::PushStyleColor(ImGuiCol_Button, selected ? tint(.17f) : theme.input);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, tint(selected ? .23f : .12f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, tint(.28f));
+    const bool hit = ImGui::Button(caption, {width, 0});
+    if (selected) {
+        const auto a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+        const float inset = std::min(width * .2f, 12.f);
+        ImGui::GetWindowDrawList()->AddRectFilled({a.x + inset, b.y - 3}, {b.x - inset, b.y},
+                                                  ImGui::GetColorU32(theme.accent), 1.5f);
+    }
+    ImGui::PopStyleColor(3);
+    ImGui::PopStyleVar();
+    return hit;
+}
 inline void parameterTabs2D(int &category) {
     using namespace Seis3D::Curvilinear::Ui;
     const char *en[]{"Model", "Survey", "Run", "Display", "Export"};
     const char *zh[]{"建模", "采集", "运行", "显示", "导出"};
-    const float width = std::max(
-        22.f, (ImGui::GetContentRegionAvail().x - 4 * ImGui::GetStyle().ItemSpacing.x) / 5);
-    float longest = 1;
-    for (int i = 0; i < 5; ++i)
-        longest = std::max(longest, ImGui::CalcTextSize(parameterLabel2D(en[i], zh[i])).x);
-    ImGui::PushFont(nullptr,
-                    std::clamp(ImGui::GetFontSize() *
-                                   (width - 2 * ImGui::GetStyle().FramePadding.x - 4) / longest,
-                               12.f, ImGui::GetFontSize()));
+    // Allocate by caption width. Keep one row and the selected font even in a narrow dock.
+    const auto &names = language3D() ? zh : en;
+    const float space = ImGui::GetContentRegionAvail().x - 4 * 4.f;
+    float widths[5]{}, total = 0;
+    for (int i = 0; i < 5; ++i) {
+        widths[i] = std::ceil(ImGui::CalcTextSize(names[i]).x) + 8;
+        total += widths[i];
+    }
+    if (total > space) {
+        ImGui::SetNextItemWidth(-1);
+        ImGui::Combo("##ParameterPage", &category, names, 5);
+        return;
+    }
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {4, ImGui::GetStyle().ItemSpacing.y});
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {3, ImGui::GetStyle().FramePadding.y});
     for (int i = 0; i < 5; ++i) {
         if (i)
             ImGui::SameLine();
         const auto caption =
             std::string(parameterLabel2D(en[i], zh[i])) + "###ParameterTab" + std::to_string(i);
-        if (functionButton3D(caption.c_str(),
-                             i == 2   ? FunctionRole3D::Run
-                             : i == 4 ? FunctionRole3D::Export
-                                      : FunctionRole3D::Model,
-                             {width, 0}))
+        const float width = i == 4 ? ImGui::GetContentRegionAvail().x :
+                                     std::floor(widths[i] + (space - total) / 5);
+        if (parameterChoice2D(caption.c_str(), category == i, width))
             category = i;
-        if (category == i)
-            ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
-                                                ImGui::ColorConvertFloat4ToU32(palette3D().accent),
-                                                4, 0, 1.5f);
     }
-    ImGui::PopFont();
+    ImGui::PopStyleVar(2);
 }
 inline void parameterGroupButtons2D(int &epoch, bool &expanded) {
     using namespace Seis3D::Curvilinear::Ui;
@@ -141,6 +164,32 @@ struct ParameterActions2D {
     bool rebuild{}, undo{}, defaults{}, cancelBuild{};
     ImRect rebuildRect, undoRect, defaultsRect, cancelRect, errorDetailsRect, copyErrorRect;
 };
+inline void parameterErrorDetails2D(const ParameterSession2D &session, ParameterActions2D &actions) {
+    if (!session.error.empty()) {
+        if (ImGui::SmallButton(parameterLabel2D("Error details###ParameterErrorDetails",
+                                                "错误详情###ParameterErrorDetails")))
+            ImGui::OpenPopup("ParameterErrorPopup");
+        actions.errorDetailsRect = {ImGui::GetItemRectMin(), ImGui::GetItemRectMax()};
+        ImGui::SetNextWindowSize({std::min(640.f, ImGui::GetMainViewport()->WorkSize.x * .9f), 0},
+                                 ImGuiCond_Appearing);
+        if (ImGui::BeginPopup("ParameterErrorPopup")) {
+            const float textHeight =
+                std::min(ImGui::GetMainViewport()->WorkSize.y * .5f,
+                         ImGui::CalcTextSize(session.error.c_str(), nullptr, false,
+                                             ImGui::GetContentRegionAvail().x)
+                                 .y +
+                             2 * ImGui::GetStyle().WindowPadding.y);
+            ImGui::BeginChild("##ParameterErrorText", {0, textHeight}, ImGuiChildFlags_None);
+            ImGui::TextWrapped("%s", session.error.c_str());
+            ImGui::EndChild();
+            if (ImGui::SmallButton(parameterLabel2D("Copy details###ParameterCopyError",
+                                                    "复制详情###ParameterCopyError")))
+                ImGui::SetClipboardText(session.error.c_str());
+            actions.copyErrorRect = {ImGui::GetItemRectMin(), ImGui::GetItemRectMax()};
+            ImGui::EndPopup();
+        }
+    }
+}
 inline ParameterActions2D parameterSession2D(const ParameterSession2D &session) {
     using namespace Seis3D::Curvilinear::Ui;
     ParameterActions2D actions;
@@ -166,30 +215,7 @@ inline ParameterActions2D parameterSession2D(const ParameterSession2D &session) 
                     "这是当前生效模型的采样提示。可减小网格间距或降低主频，重建后核对数值诊断。"));
         ImGui::PopStyleColor();
     }
-    if (!session.error.empty()) {
-        if (ImGui::SmallButton(parameterLabel2D("Error details###ParameterErrorDetails",
-                                                "错误详情###ParameterErrorDetails")))
-            ImGui::OpenPopup("ParameterErrorPopup");
-        actions.errorDetailsRect = {ImGui::GetItemRectMin(), ImGui::GetItemRectMax()};
-        ImGui::SetNextWindowSize({std::min(640.f, ImGui::GetMainViewport()->WorkSize.x * .9f), 0},
-                                 ImGuiCond_Appearing);
-        if (ImGui::BeginPopup("ParameterErrorPopup")) {
-            const float textHeight =
-                std::min(ImGui::GetMainViewport()->WorkSize.y * .5f,
-                         ImGui::CalcTextSize(session.error.c_str(), nullptr, false,
-                                             ImGui::GetContentRegionAvail().x)
-                                 .y +
-                             2 * ImGui::GetStyle().WindowPadding.y);
-            ImGui::BeginChild("##ParameterErrorText", {0, textHeight}, ImGuiChildFlags_None);
-            ImGui::TextWrapped("%s", session.error.c_str());
-            ImGui::EndChild();
-            if (ImGui::SmallButton(parameterLabel2D("Copy details###ParameterCopyError",
-                                                    "复制详情###ParameterCopyError")))
-                ImGui::SetClipboardText(session.error.c_str());
-            actions.copyErrorRect = {ImGui::GetItemRectMin(), ImGui::GetItemRectMax()};
-            ImGui::EndPopup();
-        }
-    }
+    parameterErrorDetails2D(session, actions);
     if (session.building) {
         actions.cancelBuild =
             functionButton3D(parameterLabel2D("Cancel model build###ParameterCancelBuild",

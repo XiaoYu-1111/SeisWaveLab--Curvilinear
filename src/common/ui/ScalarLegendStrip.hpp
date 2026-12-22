@@ -50,12 +50,12 @@ inline void drawScalarLegendStrip(const char *id, std::span<const ScalarLegend> 
                 draw->AddRectFilled({at.x + width * i / 128, y}, {at.x + width * (i + 1) / 128, y + 8},
                                     legend.color(i / 127.));
             draw->AddRect({at.x, y}, {at.x + width, y + 8}, ImGui::GetColorU32(ImGuiCol_Border));
-            const int ticks = width >= 310 ? 3 : 2;
+            const int ticks = legend.low == legend.high ? 1 : width >= 310 ? 3 : 2;
             for (int i = 0; i < ticks; ++i) {
-                const double t = double(i) / (ticks - 1);
+                const double t = ticks == 1 ? .5 : double(i) / (ticks - 1);
                 char label[48];
                 const double value = legend.low + (legend.high - legend.low) * t;
-                std::snprintf(label, sizeof(label), width < 280 ? "%.2g" : "%.4g", value == 0 ? 0. : value);
+                std::snprintf(label, sizeof(label), ticks == 1 ? "%.6g" : width < 280 ? "%.2g" : "%.4g", value == 0 ? 0. : value);
                 const float labelWidth = ImGui::CalcTextSize(label).x;
                 const float x = at.x + width * static_cast<float>(t);
                 draw->AddLine({x, y + 8}, {x, y + 11}, text);

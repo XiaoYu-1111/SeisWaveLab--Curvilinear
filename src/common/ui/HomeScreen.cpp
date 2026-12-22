@@ -1,6 +1,7 @@
 #include "HomeScreen.hpp"
 #include "AppRuntime.hpp"
 #include "Presentation3D.hpp"
+#include "PrimaryAction.hpp"
 #include "SeisCommon/ComputeDevices.hpp"
 #include "imgui.h"
 #include "imgui_internal.h"
@@ -144,7 +145,7 @@ Route runHomeScreen(bool smoke, int choice) {
     int usable = 0;
     for (const auto &device : inventory.devices)
         usable += device.available ? 1 : 0;
-    bool animate = true;
+    bool animate = smoke || homeWaveMotion();
     Route result = Route::Home;
     std::array<ImRect, 2> buttons{};
     std::array<ImRect, 2> illustrations{};
@@ -178,7 +179,8 @@ Route runHomeScreen(bool smoke, int choice) {
             io.AddMouseButtonEvent(0, false);
         runtime.begin();
         const auto *vp = ImGui::GetMainViewport();
-        const bool compact = vp->Size.y < 760;
+        const bool compact = vp->Size.y < 760 || (interfaceFontSize() > 22 && vp->Size.y < 900);
+        const float primaryWeight = vp->Size.x >= 1450 ? 1.72f : vp->Size.x >= 1150 ? 1.34f : 1.08f;
         ImGui::SetNextWindowPos(vp->Pos);
         ImGui::SetNextWindowSize(vp->Size);
         ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
@@ -189,7 +191,7 @@ Route runHomeScreen(bool smoke, int choice) {
         ImGui::TextColored(palette3D().accent, "SEISWAVE LAB");
         ImGui::SameLine();
         ImGui::TextDisabled("CURVILINEAR v%s", applicationVersion());
-        ImGui::SameLine(std::max(360.f, ImGui::GetWindowWidth() - 424));
+        ImGui::SameLine(std::max(ImGui::GetItemRectMax().x - vp->Pos.x + 16.f, ImGui::GetWindowWidth() - 480.f));
         int language = language3D();
         ImGui::SetNextItemWidth(140);
         if (ImGui::Combo("##homeLang", &language, "English\0简体中文\0"))
@@ -203,13 +205,14 @@ Route runHomeScreen(bool smoke, int choice) {
             ImGui::EndCombo();
         }
         ImGui::SameLine();
-        if (ImGui::Button(l("Aa", "字号")))
+        if (ImGui::Button(l("View", "外观")))
             ImGui::OpenPopup("HomeFont");
         if (ImGui::BeginPopup("HomeFont")) {
             float font = interfaceFontSize();
             if (ImGui::SliderFloat(l("Font size", "字体大小"), &font, 16, 28, "%.0f px"))
                 setInterfaceFontSize(font);
-            ImGui::Checkbox(l("Wave motion", "动态波场"), &animate);
+            if (ImGui::Checkbox(l("Animate footer", "页脚波形动效"), &animate) && !smoke)
+                homeWaveMotion() = animate;
             ImGui::EndPopup();
         }
         ImGui::Spacing();
@@ -226,14 +229,16 @@ Route runHomeScreen(bool smoke, int choice) {
         ImGui::Spacing();
         const float cardHeight =
             std::max(285.f, ImGui::GetContentRegionAvail().y - (compact ? 108.f : 138.f));
-        if (ImGui::BeginTable("##routes", 2, ImGuiTableFlags_SizingStretchSame)) {
+        if (ImGui::BeginTable("##routes", 2, ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn("##elastic", ImGuiTableColumnFlags_WidthStretch, primaryWeight);
+            ImGui::TableSetupColumn("##volume", ImGuiTableColumnFlags_WidthStretch, 1.f);
             for (int dimension = 0; dimension < 2; ++dimension) {
                 ImGui::TableNextColumn();
                 ImGui::PushID(dimension);
                 ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding,
                                     {compact ? 12.f : 20.f, compact ? 12.f : 18.f});
                 ImGui::BeginChild("##routeCard", {0, cardHeight}, ImGuiChildFlags_Borders);
-                const auto role = dimension ? FunctionRole3D::Run : FunctionRole3D::Model;
+                const auto role = dimension ? FunctionRole3D::Model : FunctionRole3D::Run;
                 const auto origin = ImGui::GetWindowPos();
                 const auto cardSize = ImGui::GetWindowSize();
                 ImGui::GetWindowDrawList()->AddRectFilled(
@@ -246,8 +251,8 @@ Route runHomeScreen(bool smoke, int choice) {
                 ImGui::PopFont();
                 ImGui::TextUnformatted(
                     dimension
-                        ? l("X-Y-Z | Three-component receivers", "X–Y–Z 空间 · 三分量接收记录")
-                        : l("Primary workspace | P-SV | Vx / Vz", "主工作区 · P–SV · Vx / Vz"));
+                        ? l("X–Y–Z  /  Vx, Vy, Vz", "空间切片 · Vx / Vy / Vz")
+                        : l("P–SV  /  Vx, Vz", "主工作区 · P–SV · Vx / Vz"));
                 const auto at = ImGui::GetCursorScreenPos();
                 const ImVec2 size{
                     ImGui::GetContentRegionAvail().x,
@@ -265,7 +270,7 @@ Route runHomeScreen(bool smoke, int choice) {
                                         : l("Enter 2D elastic modeling", "进入二维弹性正演"));
                 }
                 ImGui::TextDisabled(
-                    "%s", l("Mesh illustration (not a simulation)", "曲网格示意（非模拟结果）"));
+                    "%s", l("Mesh preview · illustrative", "曲网格示意（非模拟结果）"));
                 ImGui::Spacing();
                 if (!compact || interfaceFontSize() <= 22)
                     ImGui::TextWrapped(
@@ -287,9 +292,9 @@ Route runHomeScreen(bool smoke, int choice) {
                 }
                 ImGui::SetCursorPosY(
                     std::max(ImGui::GetCursorPosY(), cardHeight - (compact ? 59.f : 76.f)));
-                if (functionButton3D(dimension ? l("Enter 3D simulation", "进入三维曲面模拟")
-                                               : l("Enter 2D elastic modeling", "进入二维弹性正演"),
-                                     role, {-1, compact ? 44.f : 52.f}))
+                const ImVec2 actionSize{-1, compact ? 44.f : 52.f};
+                if (dimension ? functionButton3D(l("Enter 3D simulation", "进入三维曲面模拟"), role, actionSize)
+                              : primaryAction(l("Enter 2D elastic modeling", "进入二维弹性正演"), role, actionSize))
                     result = dimension ? Route::ThreeD : Route::TwoD;
                 buttons[dimension] = {ImGui::GetItemRectMin(), ImGui::GetItemRectMax()};
                 ImGui::EndChild();
@@ -299,9 +304,13 @@ Route runHomeScreen(bool smoke, int choice) {
             ImGui::EndTable();
         }
         ImGui::Spacing();
-        ImGui::TextColored(functionColor3D(usable ? FunctionRole3D::Run : FunctionRole3D::Display),
-                           "CPU / OpenMP  +  CUDA  |  %d %s", usable,
-                           l("usable CUDA devices", "个可用 CUDA 设备"));
+        if (usable)
+            ImGui::TextColored(functionColor3D(FunctionRole3D::Run),
+                               l("CPU / OpenMP   |   CUDA devices available: %d   ·   Select backend in workspace",
+                                 "CPU / OpenMP   |   可用 CUDA 设备 %d 台   ·   在工作区选择计算后端"), usable);
+        else
+            ImGui::TextDisabled("%s", l("CPU / OpenMP   |   No CUDA device available",
+                                        "CPU / OpenMP   |   未检测到可用 CUDA 设备"));
         ImGui::TextDisabled("%s", l("XIAO YU | SeisWaveLab Curvilinear | Seismic wave modeling",
                                     "XIAO YU | SeisWaveLab Curvilinear | 地震波场模拟"));
         const ImVec2 flowSize{ImGui::GetContentRegionAvail().x, compact ? 32.f : 58.f};
@@ -321,6 +330,8 @@ Route runHomeScreen(bool smoke, int choice) {
             for (const auto &rect : buttons)
                 if (rect.Min.y < 0 || rect.Max.y > vp->Size.y - 45 || rect.GetWidth() < 250)
                     throw std::runtime_error("Home entry button is clipped");
+            if (vp->Size.x >= 1450 && buttons[0].GetWidth() < 1.55f * buttons[1].GetWidth())
+                throw std::runtime_error("Wide Home layout lost its primary 2D workspace");
             if (buttons[0].GetCenter().x >= buttons[1].GetCenter().x)
                 throw std::runtime_error("Home dimension order reversed");
             int width, height;

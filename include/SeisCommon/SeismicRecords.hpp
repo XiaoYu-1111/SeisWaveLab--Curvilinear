@@ -10,6 +10,7 @@ struct TraceView {
     std::array<double, 3> position{}, source{};
     std::array<std::span<const double>, 3> channels;
     double startTime{};
+    double sourceSurfaceZ{}; // Same downward-positive datum as source[2]. Zero for legacy traces.
 };
 // Non-owning, dimension-independent raw record interface. Components retain
 // their own physical meaning; the viewer derives magnitude only on demand.
@@ -38,6 +39,7 @@ struct ImportedTrace {
     std::array<double, 3> position{}, source{};
     double startTime{};
     std::vector<double> samples;
+    double sourceSurfaceZ{};
 };
 struct ImportedRecords {
     double dt{};
@@ -55,6 +57,7 @@ inline RecordDataView ImportedRecords::view(std::uint64_t revision) const {
         TraceView t;
         t.position = trace.position;
         t.source = trace.source;
+        t.sourceSurfaceZ = trace.sourceSurfaceZ;
         t.startTime = trace.startTime;
         t.channels[0] = trace.samples;
         result.traces.push_back(t);

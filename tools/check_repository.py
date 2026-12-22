@@ -7,7 +7,29 @@ from urllib.parse import unquote
 
 ROOT=Path(__file__).resolve().parents[1]
 errors=[]
-pages=[ROOT/'README.md',ROOT/'THIRD_PARTY_NOTICES.md',*(ROOT/'docs').rglob('*.md')]
+pages=[ROOT/name for name in ['README.md','CHANGELOG.md','THIRD_PARTY_NOTICES.md','AGENTS.md']]
+for section in ('docs','tools','benchmarks','resources'):
+    pages.extend((ROOT/section).rglob('*.md'))
+
+# Keep one navigation path for every numbered topic, without imposing the
+# project naming convention on raw evidence, upstream licenses or examples.
+docs=ROOT/'docs'
+index=(docs/'README.md').read_text(encoding='utf-8')
+for page in docs.glob('*.md'):
+    if page.name!='README.md':errors.append(f'Unclassified document: {page.name}')
+topics=[p for p in docs.glob('*/*.md') if p.parent.name not in ('data','images','references')]
+ids=set()
+for page in topics:
+    rel=page.relative_to(docs).as_posix()
+    if not re.fullmatch(r'[0-9]{2}_[^/]+/[0-9]{2}_[^/]+\.md',rel):
+        errors.append(f'Invalid topic path: {rel}')
+    key=(page.parent,page.name[:2])
+    if key in ids:errors.append(f'Duplicate topic number: {rel}')
+    ids.add(key)
+    if f']({rel})' not in index:errors.append(f'Missing topic in docs/README.md: {rel}')
+    if '](../README.md)' not in page.read_text(encoding='utf-8'):
+        errors.append(f'Missing return link in {rel}')
+
 for page in pages:
     text=page.read_text(encoding='utf-8')
     text=re.sub(r'```[\s\S]*?```|`[^`\n]*`','',text)

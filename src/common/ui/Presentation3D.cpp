@@ -16,11 +16,11 @@ const Theme3D themes[]{
     {"Apricot Glow",{.985f,.925f,.860f,1},{1,.976f,.938f,1},{.980f,.930f,.860f,1},{.25f,.17f,.12f,1},{.44f,.33f,.25f,1},{.76f,.40f,.22f,1},{.83f,.68f,.54f,1},true,true},
     {"Rose Quartz",{.985f,.935f,.940f,1},{1,.983f,.983f,1},{1,.957f,.960f,1},{.26f,.13f,.17f,1},{.45f,.31f,.35f,1},{.66f,.24f,.38f,1},{.84f,.66f,.70f,1},true,true},
     {"Soft Jade",{.940f,.970f,.940f,1},{.980f,.995f,.970f,1},{.870f,.930f,.870f,1},{.13f,.23f,.17f,1},{.29f,.40f,.32f,1},{.12f,.43f,.28f,1},{.65f,.76f,.67f,1},true,true},
-    {"Scientific Light",{.930f,.950f,.970f,1},{.990f,.995f,1,1},{.880f,.920f,.960f,1},{.12f,.18f,.24f,1},{.30f,.38f,.46f,1},{.035f,.36f,.64f,1},{.65f,.74f,.82f,1},true,true},
+    {"Scientific Light",{.900f,.928f,.960f,1},{.984f,.990f,1,1},{.917f,.944f,.975f,1},{.076f,.143f,.223f,1},{.276f,.359f,.450f,1},{.050f,.333f,.678f,1},{.625f,.708f,.796f,1},true,true},
     {"Silver Mist",{.900f,.910f,.920f,1},{.980f,.985f,.990f,1},{.930f,.945f,.950f,1},{.16f,.19f,.21f,1},{.34f,.39f,.42f,1},{.36f,.43f,.48f,1},{.66f,.70f,.73f,1},true,true},
     {"Graphite",{.065f,.070f,.080f,1},{.105f,.115f,.130f,1},{.170f,.180f,.200f,1},{.93f,.94f,.96f,1},{.65f,.68f,.73f,1},{.72f,.77f,.84f,1},{.31f,.34f,.39f,1},false,true},
     {"Glacier Blue",{.890f,.945f,.985f,1},{.975f,.990f,1,1},{.960f,.980f,1,1},{.09f,.15f,.23f,1},{.28f,.36f,.45f,1},{.025f,.38f,.82f,1},{.61f,.73f,.85f,1},true,true},
-    {"Abyss",{.025f,.045f,.080f,1},{.055f,.095f,.150f,1},{.090f,.150f,.220f,1},{.91f,.95f,.99f,1},{.58f,.69f,.80f,1},{.28f,.77f,.94f,1},{.25f,.43f,.59f,1},false,true},
+    {"Abyss",{.031f,.057f,.095f,1},{.061f,.098f,.154f,1},{.105f,.164f,.241f,1},{.920f,.951f,.992f,1},{.625f,.721f,.827f,1},{.318f,.774f,.986f,1},{.251f,.364f,.497f,1},false,true},
     {"MATLAB Light",{.940f,.940f,.940f,1},{.985f,.985f,.985f,1},{1,1,1,1},{.12f,.12f,.14f,1},{.36f,.37f,.39f,1},{0,.447f,.741f,1},{.69f,.70f,.72f,1},true,true},
     {"Red Yellow Orange",{1,.950f,.865f,1},{1,.990f,.965f,1},{1,.962f,.895f,1},{.28f,.15f,.10f,1},{.44f,.30f,.21f,1},{.76f,.10f,.08f,1},{.84f,.61f,.30f,1},true,true}
 };
@@ -140,29 +140,29 @@ ImVec4 functionColor3D(FunctionRole3D role) {
     const bool light = palette3D().light;
     switch (role) {
     case FunctionRole3D::Run:
-        return light ? ImVec4(.20f, .46f, .23f, 1) : ImVec4(.40f, .78f, .43f, 1);
+        return light ? ImVec4(.012f, .382f, .319f, 1) : ImVec4(.302f, .847f, .704f, 1);
     case FunctionRole3D::Model:
-        return light ? ImVec4(.24f, .39f, .64f, 1) : ImVec4(.42f, .63f, .93f, 1);
+        return light ? ImVec4(.132f, .310f, .627f, 1) : ImVec4(.498f, .696f, .996f, 1);
     case FunctionRole3D::Display:
-        return light ? ImVec4(.12f, .46f, .45f, 1) : ImVec4(.25f, .76f, .73f, 1);
+        return light ? ImVec4(.075f, .369f, .490f, 1) : ImVec4(.336f, .793f, .890f, 1);
     case FunctionRole3D::Export:
-        return light ? ImVec4(.48f, .30f, .63f, 1) : ImVec4(.76f, .55f, .94f, 1);
+        return light ? ImVec4(.426f, .266f, .604f, 1) : ImVec4(.784f, .658f, .976f, 1);
     case FunctionRole3D::Warning:
-        return light ? ImVec4(.66f, .42f, .12f, 1) : ImVec4(.95f, .70f, .28f, 1);
+        return light ? ImVec4(.565f, .302f, .024f, 1) : ImVec4(1.f, .745f, .306f, 1);
     case FunctionRole3D::Danger:
-        return light ? ImVec4(.70f, .25f, .19f, 1) : ImVec4(.95f, .42f, .35f, 1);
+        return light ? ImVec4(.676f, .164f, .192f, 1) : ImVec4(1.f, .521f, .500f, 1);
     }
     return palette3D().accent;
 }
 void pushFunctionStyle3D(FunctionRole3D role) {
     const auto c = functionColor3D(role), base = palette3D().panel;
-    ImGui::PushStyleColor(ImGuiCol_Button, blend(base, c, .19f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, blend(base, c, .33f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, blend(base, c, .48f));
+    ImGui::PushStyleColor(ImGuiCol_Button, blend(base, c, .105f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, blend(base, c, .18f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, blend(base, c, .27f));
     ImGui::PushStyleColor(ImGuiCol_Header, blend(base, c, .16f));
-    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, blend(base, c, .29f));
-    ImGui::PushStyleColor(ImGuiCol_HeaderActive, blend(base, c, .42f));
-    ImGui::PushStyleColor(ImGuiCol_Border, blend(base, c, .60f));
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, blend(base, c, .21f));
+    ImGui::PushStyleColor(ImGuiCol_HeaderActive, blend(base, c, .28f));
+    ImGui::PushStyleColor(ImGuiCol_Border, blend(base, c, .36f));
 }
 void popFunctionStyle3D() {
     ImGui::PopStyleColor(7);

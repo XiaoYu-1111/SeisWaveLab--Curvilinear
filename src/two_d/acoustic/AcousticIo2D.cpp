@@ -1,5 +1,6 @@
 #include "Seis2D/AcousticSolver2D.hpp"
 #include "SeisCommon/AtomicFile.hpp"
+#include "../SegyModelReference2D.hpp"
 #include "SeisCommon/SegyIo.hpp"
 #include "SeisCommon/VtsModelIo.hpp"
 #include <fstream>
@@ -12,7 +13,8 @@ Arrays metadata(const Simulation &s, bool snapshot) {
     const auto &o = s.options();
     const auto &p = o.model;
     Arrays a;
-    if (p.useImportedMaterial) a["ExternalSegyMaterial"] = {1};
+    if (!snapshot) Curvilinear::storeSegyReference(a, p, false);
+    else if (p.useImportedMaterial) a["ExternalSegyMaterial"] = {1};
     const bool surveySchema = p.autoSurfaceReceivers || p.receiverTargetCount != 0;
     a[snapshot ? "SeisWaveAcousticSnapshotVersion" : "SeisWaveAcousticModelVersion"] = {
         surveySchema                                 ? 5.
@@ -145,8 +147,10 @@ bool writeModelVts(const Simulation &s, const std::filesystem::path &p, std::str
         return false;
     }
 }
-bool readModelVts(const std::filesystem::path &path, Options &destination, std::string &error) {
+bool readModelVts(const std::filesystem::path &path, Options &destination, std::string &error,
+                  SegyImportProgress *progress) {
     try {
+        Curvilinear::VtsReadTracker tracker(progress);
         using namespace SeisWave::VtsModel;
         std::ifstream f(path);
         f.imbue(std::locale::classic());
@@ -164,7 +168,7 @@ bool readModelVts(const std::filesystem::path &path, Options &destination, std::
             auto t = tag(f);
             if (t == "</FieldData>")
                 break;
-            require(t.starts_with("<DataArray ") && a.size() < 13, "Invalid acoustic metadata.");
+            require(t.starts_with("<DataArray ") && a.size() < 16, "Invalid acoustic metadata.");
             auto name = attribute(t, "Name");
             require(!a.contains(name), "Duplicate acoustic metadata.");
             const auto text = attribute(t, "NumberOfTuples");
@@ -173,7 +177,7 @@ bool readModelVts(const std::filesystem::path &path, Options &destination, std::
             require(end == text.size() && attribute(t, "NumberOfComponents") == "1",
                     "Invalid acoustic metadata dimensions.");
             int n = integer(count, 0, 2000000);
-            a[name] = readArray(f, t, name == "Checksum" ? nullptr : &hash, n, true);
+            a[name] = readArray(f, t, name == "Checksum" ? nullptr : &hash, n, true, false, tracker.metadata(n));
         }
         auto array = [&](const char *name, std::size_t count) -> const std::vector<double> & {
             auto it = a.find(name);
@@ -181,7 +185,6 @@ bool readModelVts(const std::filesystem::path &path, Options &destination, std::
                     std::string("Missing acoustic model metadata: ") + name);
             return it->second;
         };
-        require(!a.contains("ExternalSegyMaterial"), "This VTS contains external SEG-Y material fields. Reimport the original Vp / density SEG-Y files; metadata alone cannot restore them.");
         const auto version = integer(array("SeisWaveAcousticModelVersion", 1)[0], 1, 5);
         Options next;
         if (version >= 4) {
@@ -264,17 +267,18 @@ bool readModelVts(const std::filesystem::path &path, Options &destination, std::
         require(attribute(piece, "Extent") == extent, "Acoustic piece extent mismatch.");
         expected(f, "<PointData>");
         std::size_t count = std::size_t(p.nx) * p.nz;
+        tracker.points(count * 5);
         for (const char *name : {"Vp", "Density"}) {
             auto t = tag(f);
             require(attribute(t, "Name") == name, "Missing acoustic point array.");
-            readArray(f, t, &hash, count, false);
+            readArray(f, t, &hash, count, false, false, tracker.block(count));
         }
         expected(f, "</PointData>");
         expected(f, "<Points>");
         auto t = tag(f);
         require(attribute(t, "Name") == "Coordinates" && attribute(t, "NumberOfComponents") == "3",
                 "Invalid acoustic coordinate array.");
-        readArray(f, t, &hash, 3 * count, false);
+        readArray(f, t, &hash, 3 * count, false, false, tracker.block(3 * count));
         expected(f, "</Points>");
         expected(f, "</Piece>");
         expected(f, "</StructuredGrid>");
@@ -284,6 +288,8 @@ bool readModelVts(const std::filesystem::path &path, Options &destination, std::
         const auto &checksum = array("Checksum", 2);
         require(checksum[0] == double(hash.value >> 32) && checksum[1] == double(hash.value & 0xffffffffULL),
                 "Acoustic model checksum mismatch.");
+        Curvilinear::restoreSegyReference(a, path, p, false, progress);
+        tracker.check();
         destination = std::move(next);
         error.clear();
         return true;
@@ -309,6 +315,7 @@ bool writePressureSegy(const Simulation &s, const std::filesystem::path &file, s
         SeisWave::TraceView trace;
         trace.position = {r.position[0], 0, r.position[1]};
         trace.source = {g.x[source], 0, g.z[source]};
+        trace.sourceSurfaceZ = g.z[p.sourceX];
         trace.channels[0] = r.pressure;
         data.traces.push_back(trace);
     }

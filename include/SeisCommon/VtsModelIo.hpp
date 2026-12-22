@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdint>
 #include <istream>
+#include <functional>
 #include <map>
 #include <stdexcept>
 #include <string>
@@ -62,7 +63,8 @@ inline int integer(double value, int low, int high) {
 }
 // Stream large point arrays; only compact metadata is retained in memory.
 inline std::vector<double> readArray(std::istream &in, const std::string &header, Checksum *hash,
-                                     std::size_t count, bool retain,bool allowFloat32=false) {
+                                     std::size_t count, bool retain, bool allowFloat32 = false,
+                                     const std::function<void(std::size_t)> &checkpoint = {}) {
     const bool fp32=attribute(header,"type")=="Float32";
     require(attribute(header, "format") == "ascii" && (attribute(header, "type") == "Float64"||(allowFloat32&&fp32)),
             "Model import requires supported SeisWave ASCII floating point VTS arrays.");
@@ -70,12 +72,20 @@ inline std::vector<double> readArray(std::istream &in, const std::string &header
     if (hash)
         hash->name(name);
     std::vector<double> values;
+    if (checkpoint) checkpoint(0);
     if (retain)
         values.reserve(count);
     for (std::size_t n = 0; n < count; ++n) {
+        if (n % 8192 == 0 && n && checkpoint) checkpoint(n);
         double v{};
-        require(static_cast<bool>(in >> v) && std::isfinite(v), "Missing or nonfinite VTS data: " + name);
-        if(fp32){v=static_cast<float>(v);require(std::isfinite(v),"Float32 VTS value overflows: "+name);}
+        // Large grids contain millions of scalar values. Build diagnostics only on failure.
+        if (!(in >> v) || !std::isfinite(v))
+            throw std::runtime_error("Missing or nonfinite VTS data: " + name + " #" + std::to_string(n + 1));
+        if (fp32) {
+            v = static_cast<float>(v);
+            if (!std::isfinite(v))
+                throw std::runtime_error("Float32 VTS value overflows: " + name + " #" + std::to_string(n + 1));
+        }
         if (hash)
             hash->number(v);
         if (retain)

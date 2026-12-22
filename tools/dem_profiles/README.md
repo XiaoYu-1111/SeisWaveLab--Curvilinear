@@ -150,4 +150,4 @@ VTI / VTS 格式依据：[VTK XML 文件规范](https://docs.vtk.org/en/latest/v
 
 ---
 
-[二维地表模型](../../docs/地表模型.md) · [文档导航](../../docs/README.md)
+[二维地表模型](../../docs/02_模型与数据/01_地表模型.md) · [文档导航](../../docs/README.md)

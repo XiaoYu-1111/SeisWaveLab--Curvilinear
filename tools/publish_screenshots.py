@@ -32,8 +32,8 @@ published.append(dict(image='home',dimension='Home',path='images/two-d/home.png'
 (shots/'publication.json').write_text(json.dumps({'date':'2026-10-27','theme':'Red Yellow Orange','images':published},ensure_ascii=False,indent=2),encoding='utf-8')
 labels3d=['建模与三维曲网格','震源与采样设置','接收测线配置','运行参数与时间步','0.10 s波场','0.25 s波场','0.40 s波场','原始地震道集','同一记录的AGC预览','1倍增益单道三分量','网格与吸收层显示','快捷键帮助','模型与记录导出','分层地层模型','30 Hz加密网格','50 Hz加密网格','60 Hz加密网格','1024位置接收面阵','默认DEM的turbo空间地表','默认DEM的turbo俯视']
 labels2d={'model':'二维建模','workbench':'二维运行工作台','completed':'二维完成与完整接收记录','model-io':'模型保存与载入','export':'波场与CSV导出','segy':'SEG-Y导出','help':'快捷键说明','display':'图层与配色','record-options':'记录显示设置','layers':'分层介质表','terrain':'外部高程剖面','source-explosion':'爆炸矩源与波场','elevation-examples':'高程示例预设'}
-gallery=['# 当前完整窗口截图','', '全部界面图于2026-10-27从当前Release重新采集，统一红黄橙主题，2560×1494原生完整窗口，无裁剪、缩放或重着色。二维参数、波场与道集并列；三维记录页扩大高度。波场及记录使用程序原有配色与叠加样式，不使用gray；单道三分量为1倍增益，地表高程使用turbo。','', '这些界面图用于操作说明；静态地形图不证明传播精度，AGC与自动色限不能用于跨图绝对振幅比较。性能曲线及数值对照图具有各自独立的原始数据和实验日期。','']
+gallery=['# 历史界面截图集','','[文档导航](../README.md) · 06 历史与规划 / 01','', '全部界面图于2026-10-27从当时的 Release 采集，统一红黄橙主题，2560×1494原生完整窗口，无裁剪、缩放或重着色。二维参数、波场与道集并列；三维记录页扩大高度。波场及记录使用程序原有配色与叠加样式，不使用gray；单道三分量为1倍增益，地表高程使用turbo。','', '这些界面图用于操作说明；静态地形图不证明传播精度，AGC与自动色限不能用于跨图绝对振幅比较。性能曲线及数值对照图具有各自独立的原始数据和实验日期。','']
 for i,row in enumerate(published,1):
  label=labels3d[i-1] if row['dimension']=='3D' else labels2d.get(row['image'],'二维/三维主页')
- gallery += [f"## {i}. {row['dimension']} · {label}",'',f"{row['width']}×{row['height']} | 红黄橙 | {row['capture_date']}"+(' | '+row['backend']+' | t='+f"{float(row['time_s']):.6f} s" if row.get('backend') else ''),'',f"![{label}]({row['path']})",'']
-(r/'docs/界面截图集.md').write_text('\n'.join(gallery),encoding='utf-8')
+ gallery += [f"## {i}. {row['dimension']} · {label}",'',f"{row['width']}×{row['height']} | 红黄橙 | {row['capture_date']}"+(' | '+row['backend']+' | t='+f"{float(row['time_s']):.6f} s" if row.get('backend') else ''),'',f"![{label}](../{row['path']})",'']
+(r/'docs/06_历史与规划/01_界面截图集.md').write_text('\n'.join(gallery),encoding='utf-8')

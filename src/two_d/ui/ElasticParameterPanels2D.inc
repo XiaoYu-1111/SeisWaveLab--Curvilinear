@@ -1,9 +1,27 @@
     // Parameter view providers. Included inside Workbench; commands go through its controller entry
     // points.
+    // Align short labels only if the value, units and step buttons remain readable.
+    void fieldLabel(const char *caption, float minEditor) {
+        const float available = ImGui::GetContentRegionAvail().x;
+        const float column = std::floor(std::min(available * .45f, 10.f * ImGui::GetFontSize()));
+        const float gap = ImGui::GetStyle().ItemInnerSpacing.x;
+        if (ImGui::CalcTextSize(caption).x + gap <= column && available - column >= minEditor) {
+            const float x = ImGui::GetCursorPosX();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(caption);
+            ImGui::SameLine(x + column);
+        } else {
+            ImGui::TextWrapped("%s", caption);
+        }
+        ImGui::SetNextItemWidth(-1);
+    }
+    float numberEditorWidth() const {
+        return ImGui::CalcTextSize("-00000.000").x + 2 * (ImGui::GetFrameHeight() +
+            ImGui::GetStyle().FramePadding.x + ImGui::GetStyle().ItemInnerSpacing.x);
+    }
     void inputField(const char *name, const char *chinese, double &value, double increment = 1,
                     const char *format = "%.3f") {
-        ImGui::TextUnformatted(l(name, chinese));
-        ImGui::SetNextItemWidth(-1);
+        fieldLabel(l(name, chinese), numberEditorWidth());
         const auto id = std::string("##") + name;
         double edited = value;
         if (ImGui::InputDouble(id.c_str(), &edited, increment, increment * 10, format)) {
@@ -14,20 +32,21 @@
         }
         if (std::string(name) == "Dominant frequency (Hz)")
             frequencyRect = {ImGui::GetItemRectMin(), ImGui::GetItemRectMax()};
+        checkField(&value);
     }
     void integerField(const char *en, const char *zh, int &value, int step = 1, int fast = 100) {
-        ImGui::TextUnformatted(l(en, zh));
-        ImGui::SetNextItemWidth(-1);
+        fieldLabel(l(en, zh), numberEditorWidth());
         const auto id = std::string("##int") + en;
         ImGui::InputInt(id.c_str(), &value, step, fast);
+        checkField(&value);
     }
     void drawModelPanels() {
         materialSourceControls();
         materialImportControls();
         if (parameterGroup("Curved grid", "曲网格与尺寸", ImGuiTreeNodeFlags_DefaultOpen)) {
 
-            ImGui::TextUnformatted(l("Geometry presets (X x Z)", "几何预设（X × Z）"));
-            ImGui::SetNextItemWidth(-1);
+            fieldLabel(l("Preset (X × Z)", "预设（X × Z）"),
+                       ImGui::CalcTextSize("4000 x 2000").x + ImGui::GetFrameHeight() + 24);
             int preset = -1;
             const int sizes[7][2]{{200, 200},   {400, 200},   {600, 300},  {1000, 1000},
                                   {2000, 1000}, {2000, 2000}, {4000, 2000}};
@@ -47,9 +66,9 @@
                 ImGui::EndCombo();
             }
             int dims[]{staged.nx, staged.nz};
-            ImGui::TextUnformatted(
-                l("Physical nodes X / Z (8..16384)", "物理节点 X / Z（8..16384）"));
-            ImGui::SetNextItemWidth(-1);
+            fieldLabel(l("Nodes X / Z", "物理节点 X / Z"), 2 * ImGui::CalcTextSize("16384").x + 48);
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", l("8–16384 nodes per axis", "每轴允许 8–16384 个物理节点"));
             if (ImGui::InputInt2("##2Ddims", dims)) {
                 staged.nx = dims[0];
                 staged.nz = dims[1];
@@ -57,24 +76,38 @@
                     staged.nz <= maxAxisNodes)
                     fitAcquisition(staged);
             }
-            inputField("Spacing (m)", "网格间距（m）", staged.spacing, .5);
+            checkField(&staged.nx);
+            inputField("Spacing (m)", "网格间距 (m)", staged.spacing, .5);
             ImGui::TextWrapped("%s: %.2f x %.2f m", l("Staged span", "待应用尺寸"),
                                (double(staged.nx) - 1) * staged.spacing,
                                (double(staged.nz) - 1) * staged.spacing);
-            ImGui::BeginDisabled(staged.useImportedMaterial);
-            terrainPresetControls();
-            ImGui::EndDisabled();
+            if (!staged.useImportedMaterial) terrainPresetControls();
             if (validPhysicalDimensions(staged)) {
                 const auto domain = Detail::domainLayout(staged);
                 ImGui::Text("%s %d x %d",
                             l("Computational nodes (incl. absorber)", "实际计算节点（含吸收带）"),
                             domain.nx, domain.nz);
-                const auto cpuBudget = Detail::memoryBudget(staged, BackendKind3D::Cpu);
-                const auto gpuBudget = Detail::memoryBudget(staged, BackendKind3D::Cuda);
-                if (std::isfinite(cpuBudget.hostBytes) && std::isfinite(gpuBudget.deviceBytes))
-                    ImGui::TextWrapped(
-                        "%s %.0f MiB | GPU %.0f MiB", l("Grid estimate: RAM", "网格预算：内存"),
-                        cpuBudget.hostBytes / (1024 * 1024), gpuBudget.deviceBytes / (1024 * 1024));
+                const auto kind = static_cast<BackendKind3D>(selectedBackend);
+                const auto budget = Detail::memoryBudget(staged, kind);
+                if (std::isfinite(budget.hostBytes) && std::isfinite(budget.deviceBytes)) {
+                    constexpr double mib = 1024. * 1024.;
+                    ImGui::TextWrapped("%s  %s  %.1f MiB RAM | %.1f MiB VRAM",
+                        l("New session", "新会话"), kind == BackendKind3D::Cuda ? "CUDA" : "CPU",
+                        budget.hostBytes / mib, budget.deviceBytes / mib);
+                    if (ImGui::TreeNode(l("Rebuild memory estimate", "重建内存估算"))) {
+                        const auto *active = simulation.initialized() ? &simulation.parameters() : nullptr;
+                        const auto overlap = Detail::rebuildBudget(staged, kind, active,
+                            active ? simulation.backend().kind : BackendKind3D::Cpu);
+                        ImGui::TextWrapped("%s %.1f MiB", l("Draft material arrays", "草稿物性数组"),
+                                           Detail::materialStorage(staged) / mib);
+                        ImGui::TextWrapped("%s %.1f MiB RAM | %.1f MiB VRAM",
+                            l("Combined budget", "合计预算"), overlap.hostBytes / mib, overlap.deviceBytes / mib);
+                        ImGui::TextWrapped("%s", l("Includes current and new sessions. Shared SEG-Y arrays count once. "
+                            "Excludes UI caches. VRAM is summed across devices.",
+                            "计入生效会话与新会话，共用的 SEG-Y 数组只计一次。未计界面缓存，显存跨设备求和。"));
+                        ImGui::TreePop();
+                    }
+                }
                 else
                     ImGui::TextWrapped("%s", l("Memory estimate unavailable: correct time, "
                                                "receiver and attenuation inputs.",
@@ -87,35 +120,33 @@
                                l("Limits also depend on available RAM/VRAM; rebuilding keeps the "
                                  "old session until success.",
                                  "实际容量取决于可用内存/显存，重建成功前保留原会话。"));
-            ImGui::BeginDisabled(staged.useImportedMaterial);
-            if (button("External elevation profile", "外部地表高程…", FunctionRole3D::Model,
-                       {-1, 0}))
-                openTerrain = true;
-            if (!staged.surfaceSamples.empty())
-                ImGui::Checkbox(l("Imported surface enabled", "启用外部高程"),
-                                &staged.importedSurface);
-            ImGui::BeginDisabled(staged.importedSurface);
-            inputField("Relief amplitude (m)", "地表起伏振幅（m）", staged.relief);
-            inputField("Terrain wavelength (m)", "地形波长（m）", staged.wavelength, 10);
-            ImGui::EndDisabled();
-            ImGui::EndDisabled();
+            if (!staged.useImportedMaterial) {
+                if (button("External elevation profile", "外部地表高程…", FunctionRole3D::Model,
+                           {-1, 0}))
+                    openTerrain = true;
+                if (!staged.surfaceSamples.empty())
+                    ImGui::Checkbox(l("Imported surface enabled", "启用外部高程"),
+                                    &staged.importedSurface);
+                ImGui::BeginDisabled(staged.importedSurface);
+                inputField("Relief amplitude (m)", "地表起伏振幅（m）", staged.relief);
+                inputField("Terrain wavelength (m)", "地形波长（m）", staged.wavelength, 10);
+                ImGui::EndDisabled();
+            }
             inputField("Flatten depth (0=auto)", "展平深度（0=自动）", staged.flattenDepth, 10);
-            ImGui::BeginDisabled(staged.useImportedMaterial);
-            if (button("Flat", "平地", FunctionRole3D::Model)) {
-                staged.importedSurface = false;
-                staged.relief = 0;
+            if (!staged.useImportedMaterial) {
+                if (button("Flat", "平地", FunctionRole3D::Model)) {
+                    staged.importedSurface = false;
+                    staged.relief = 0;
+                }
+                ImGui::SameLine();
+                if (button("Curved", "曲面", FunctionRole3D::Model)) {
+                    staged.importedSurface = false;
+                    staged.relief = 10;
+                    staged.flattenDepth = 0;
+                }
             }
-            ImGui::SameLine();
-            if (button("Curved", "曲面", FunctionRole3D::Model)) {
-                staged.importedSurface = false;
-                staged.relief = 10;
-                staged.flattenDepth = 0;
-            }
-            ImGui::EndDisabled();
         }
-        if (parameterGroup("Elastic material", "弹性介质", 0)) {
-
-            ImGui::BeginDisabled(staged.useImportedMaterial);
+        if (!staged.useImportedMaterial && parameterGroup("Elastic material", "弹性介质", 0)) {
             ImGui::Checkbox(l("Layered material", "分层介质"), &staged.layered);
             if (!staged.layered) {
                 inputField("Vp (m/s)", "Vp（m/s）", staged.vp, 100);
@@ -138,11 +169,8 @@
                     openLayers = true;
                 layerEditRect = {ImGui::GetItemRectMin(), ImGui::GetItemRectMax()};
             }
-            ImGui::EndDisabled();
         }
-        ImGui::BeginDisabled(staged.useImportedMaterial);
-        attenuationControls();
-        ImGui::EndDisabled();
+        if (!staged.useImportedMaterial) attenuationControls();
         modelFiles();
     }
     void drawSurveyPanels() {
@@ -207,6 +235,7 @@
                 staged.sourceX = source[0];
                 staged.sourceZ = source[1];
             }
+            checkField(&staged.sourceX);
             inputField("Dominant frequency (Hz)", "激发主频（Hz）", staged.frequency);
             if (SeisWave::Ui::sourceControls(staged.source, staged.forcePerLength,
                                              staged.momentPerLength, true, &sourceKindRect,
@@ -377,6 +406,8 @@
                       "目标R仅用于生成轮廓，不是实测反射率保证。顶面保持自由表面，修改后需重建。"));
             }
 
+            if (locating && (draftIssue.field == &staged.cfl || draftIssue.field == &staged.maxSteps))
+                ImGui::SetNextItemOpen(true);
             if (ImGui::TreeNode(l("Advanced time step###ElasticTimeStepAdvanced",
                                   "高级时间步设置###ElasticTimeStepAdvanced"))) {
                 integerField("Maximum steps (0=duration)", "最大步数（0=按时长）", staged.maxSteps,
@@ -388,16 +419,66 @@
             }
         }
     }
+    void strideFields(const char *id, int &x, int &z) {
+        ImGui::PushID(id);
+        ImGui::TextUnformatted(l("Stride X / Z (1–256)", "步长 X / Z（1–256）"));
+        const float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2;
+        ImGui::SetNextItemWidth(half);
+        ImGui::InputInt("##X", &x, 0, 0);
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(-1);
+        ImGui::InputInt("##Z", &z, 0, 0);
+        x = std::clamp(x, 1, 256);
+        z = std::clamp(z, 1, 256);
+        ImGui::PopID();
+    }
+    void waveLayerControls() {
+        const char *components[]{"Vz", "Vx", "|V|", l("Pressure (Pa)", "压力（Pa）")};
+        ImGui::SetNextItemWidth(-1);
+        ImGui::Combo("##2Dcomponent", &component, components, 4);
+        ImGui::Checkbox(l("Wavefield", "波场图层"), &showWave);
+        ImGui::Checkbox(l("Material model", "介质图层"), &showModel);
+        ImGui::BeginDisabled(!showModel);
+        ImGui::Checkbox(l("Gray underlay", "灰度底图"), &grayBackdrop);
+        grayBackdropRect = {ImGui::GetItemRectMin(), ImGui::GetItemRectMax()};
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayNormal))
+            ImGui::SetTooltip("%s", !showModel ? l("Enable the material layer first.", "请先开启介质图层。")
+                : l("Gray material underlay for signed waves.\nTurn off to restore the material palette.",
+                    "灰度底图便于识别波场正负振幅。\n关闭后恢复原模型配色。"));
+        ImGui::EndDisabled();
+        ImGui::Checkbox(l("Actual grid [G]", "真实节点网格 [G]"), &grid);
+        ImGui::Checkbox(l("Fixed physical range", "固定物理色标"), &lockWaveScale);
+        if (lockWaveScale) {
+            ImGui::TextUnformatted(component == 3 ? l("Limit (Pa)", "振幅上限 (Pa)") : l("Limit (m/s)", "振幅上限 (m/s)"));
+            double proposed = waveLimit();
+            ImGui::SetNextItemWidth(-1);
+            if (ImGui::InputDouble("##WaveLimit", &proposed, 0., 0., "%.6g", ImGuiInputTextFlags_EnterReturnsTrue)) {
+                if (std::isfinite(proposed) && proposed > 0)
+                    waveLimit() = proposed;
+                else
+                    feedback.post(SeisWave::Ui::FeedbackSeverity::Error, l("Range","色标"),
+                                  l("Enter a finite positive value.", "上限必须是有限正数。"));
+            }
+            ImGui::TextWrapped(l("Enter to set · clipped %.3f%%", "回车确认 · 超限 %.3f%%"), clippedPercent);
+            ImGui::BeginDisabled(!(framePeak > 1.e-25) || !std::isfinite(framePeak) ||
+                                 !waveColorStyle || waveColorStyle->component != component);
+            if (button("Use frame peak", "使用当前帧峰值", FunctionRole3D::Display))
+                waveLimit() = framePeak;
+            ImGui::EndDisabled();
+            return;
+        }
+        fieldLabel(l("Gain", "显示增益"), 7 * ImGui::GetFontSize());
+        ImGui::SliderFloat("##2DGain", &gain, 0.f, 100.f, "%.2fx",
+                           ImGuiSliderFlags_AlwaysClamp);
+    }
     void drawDisplayPanels() {
         if (parameterGroup("Layers / palettes", "图层与独立色标", ImGuiTreeNodeFlags_DefaultOpen)) {
-            const char *components[]{"Vz", "Vx", "|V|", l("Pressure (Pa)", "压力（Pa）")};
-            ImGui::SetNextItemWidth(-1);
-            ImGui::Combo("##2Dcomponent", &component, components, 4);
-            ImGui::Checkbox(l("Wavefield", "波场图层"), &showWave);
-            ImGui::Checkbox(l("Material model", "介质图层"), &showModel);
-            ImGui::Checkbox(l("Normalized wave colorbar", "归一化波场色标"), &normalized);
+            waveLayerControls();
+            if (!lockWaveScale) {
+                ImGui::Checkbox(l("Relative labels", "相对刻度"), &normalized);
+                ImGui::TextWrapped("%s", l("Auto range changes with the frame peak.", "自动范围随本帧峰值变化。"));
+            }
             runtimeOptionRects = SeisWave::Ui::runtimeDisplayOptions();
-            ImGui::Checkbox(l("Actual grid [G]", "真实节点网格 [G]"), &grid);
             if (ImGui::Checkbox(l("Absorber overlay [B]", "吸收区显示 [B]"), &sponge))
                 fit = true;
             if (sponge) {
@@ -410,47 +491,25 @@
             ImGui::SetNextItemWidth(-1);
             ImGui::Combo("##2DwavePalette", &wavePalette,
                          Seis3D::Curvilinear::RecordPalettes::wavePaletteNames);
-            ImGui::TextUnformatted(l("Gain", "显示增益"));
-            ImGui::SetNextItemWidth(-1);
-            ImGui::SliderFloat("##2DGain", &gain, 0.f, 100.f, "%.2fx",
-                               ImGuiSliderFlags_AlwaysClamp);
+            ImGui::BeginDisabled(grayBackdrop);
             ImGui::TextUnformatted(l("Model palette [E]", "模型配色 [E]"));
             ImGui::SetNextItemWidth(-1);
             ImGui::Combo("##2DmodelPalette", &modelPalette,
                          Seis3D::Curvilinear::RecordPalettes::wavePaletteNames);
+            ImGui::EndDisabled();
             ImGui::TextUnformatted(l("Model property", "模型物性"));
             ImGui::SetNextItemWidth(-1);
             ImGui::Combo("##2DModelProperty", &modelComponent, "Vp\0Vs\0Density\0");
         }
         if (parameterGroup("Display sampling / grid lines", "显示采样与网格线", 0)) {
-            ImGui::SeparatorText(l("Wavefield drawing sampling", "波场绘制采样"));
-            ImGui::Checkbox(l("Automatic sampling by panel size", "根据面板尺寸自动采样"),
-                            &autoWaveRenderStride);
-            if (!autoWaveRenderStride) {
-                ImGui::SetNextItemWidth(-1);
-                ImGui::InputInt(
-                    l("Wave sampling stride X###waveStrideX", "波场采样步长 X###waveStrideX"),
-                    &requestedWaveStrideX, 1, 4);
-                ImGui::SetNextItemWidth(-1);
-                ImGui::InputInt(
-                    l("Wave sampling stride Z###waveStrideZ", "波场采样步长 Z###waveStrideZ"),
-                    &requestedWaveStrideZ, 1, 4);
-                requestedWaveStrideX = std::clamp(requestedWaveStrideX, 1, 256);
-                requestedWaveStrideZ = std::clamp(requestedWaveStrideZ, 1, 256);
-            }
-            ImGui::TextDisabled(
-                "%s", l("Automatic mode adapts to panel resolution; lower manual strides look "
-                        "smoother but draw more cells.",
-                        "自动模式按面板分辨率采样；手动步长越小越平滑，但绘制单元更多。"));
-            ImGui::SeparatorText(l("Grid line density", "网格线密度"));
-            ImGui::SetNextItemWidth(-1);
-            ImGui::InputInt(l("Grid line stride X###gridStrideX", "网格线步长 X###gridStrideX"),
-                            &requestedRenderStrideX, 1, 5);
-            ImGui::SetNextItemWidth(-1);
-            ImGui::InputInt(l("Grid line stride Z###gridStrideZ", "网格线步长 Z###gridStrideZ"),
-                            &requestedRenderStrideZ, 1, 5);
-            requestedRenderStrideX = std::clamp(requestedRenderStrideX, 1, 256);
-            requestedRenderStrideZ = std::clamp(requestedRenderStrideZ, 1, 256);
+            ImGui::SeparatorText(l("Wave sampling", "波场绘制采样"));
+            ImGui::Checkbox(l("Automatic sampling", "自动采样"), &autoWaveRenderStride);
+            if (!autoWaveRenderStride)
+                strideFields("waveStride", requestedWaveStrideX, requestedWaveStrideZ);
+            ImGui::TextWrapped(l("Rendered stride X / Z   %d × %d", "当前绘制步长 X / Z   %d × %d"),
+                               renderStrideX, renderStrideZ);
+            ImGui::SeparatorText(l("Grid lines", "网格线密度"));
+            strideFields("gridStride", requestedRenderStrideX, requestedRenderStrideZ);
             ImGui::TextWrapped("%s", l("These strides affect display only; calculation nodes and "
                                        "exported raw records are unchanged.",
                                        "这些步长仅影响显示，不改变计算节点和导出的原始记录。"));
@@ -477,7 +536,7 @@
             ImGui::InputText("##2DimportPath", importPath.data(), importPath.size());
             if (button("Browse input", "选择文件", FunctionRole3D::Model))
                 browse(importPath, false);
-            ImGui::SameLine();
+            SeisWave::Ui::continueButtonRow2D(l("Import SEG-Y", "载入 SEG-Y"));
             if (button("Import SEG-Y", "载入 SEG-Y", FunctionRole3D::Model))
                 importSegy();
             if (!imported.traces.empty()) {
@@ -514,16 +573,33 @@
                 ImGui::InputDouble("##2DSegyInterval", &segyIntervalMs, .5, 1, "%.4f");
                 ImGui::TextWrapped(
                     "%s",
-                    l("0 preserves the source interval (whole microseconds required); otherwise "
-                      "explicitly resamples linearly. 0.5 / 1 ms recommended.",
-                      "0 保留原间隔（须为整微秒），其他值显式线性重采样；建议 0.5 或 1 ms。"));
+                    l("0 keeps the original whole-microsecond interval. Linear interpolation by default.",
+                      "0 保留原间隔（须为整微秒）。默认采用线性插值。"));
+                if (segyIntervalMs > 0 && std::isfinite(segyIntervalMs)) {
+                    const double nyquist = 500. / segyIntervalMs;
+                    ImGui::Text(l("Output Nyquist %.4g Hz", "导出奈奎斯特频率 %.4g Hz"), nyquist);
+                    if (data.dt > 0 && segyIntervalMs * .001 > data.dt) {
+                        ImGui::Checkbox(l("Anti-alias low-pass", "降采样抗混叠低通"), &segyAntiAlias);
+                        if (segyAntiAlias)
+                            ImGui::TextWrapped(l("Centered filter · %.4g Hz cutoff. Pick on original records.",
+                                                "对称滤波 · 截止 %.4g Hz。初至拾取请用原始道集。"), .8 * nyquist);
+                        ImGui::PushStyleColor(ImGuiCol_Text, functionColor3D(FunctionRole3D::Warning));
+                        if (!segyAntiAlias)
+                            ImGui::TextWrapped("%s", l("Downsampling without a low-pass filter can alias the record.",
+                                                      "降采样未做低通，可能引入混叠。"));
+                        if (!useImported && simulation.initialized() && nyquist <= 2.5 * simulation.parameters().frequency)
+                            ImGui::TextWrapped(l("At or below 2.5 f0 (%.4g Hz). Reduce the interval.",
+                                                "未超过 2.5 倍主频 (%.4g Hz)，建议缩短间隔。"), 2.5 * simulation.parameters().frequency);
+                        ImGui::PopStyleColor();
+                    }
+                }
             }
             ImGui::TextUnformatted(l("Export amplitude multiplier", "导出振幅倍率"));
             ImGui::SetNextItemWidth(-1);
             ImGui::InputDouble("##2DSegyGain", &segyGain, 0, 0, "%.8g");
             if (button("Physical amplitude x1", "原始振幅 ×1", FunctionRole3D::Display))
                 segyGain = 1;
-            ImGui::SameLine();
+            SeisWave::Ui::continueButtonRow2D(l("Display copy x1e6", "显示副本 ×1e6"));
             if (button("Display copy x1e6", "显示副本 ×1e6", FunctionRole3D::Display))
                 segyGain = 1e6;
             ImGui::TextWrapped(
@@ -536,7 +612,7 @@
             ImGui::InputText("##2Dsegy", segy.data(), segy.size());
             if (button("Save as", "选择位置", FunctionRole3D::Export))
                 browse(segy, true);
-            ImGui::SameLine();
+            SeisWave::Ui::continueButtonRow2D(l("Export SEG-Y", "导出 SEG-Y"));
             if (button("Export SEG-Y", "导出 SEG-Y", FunctionRole3D::Export))
                 exportSegy();
         }

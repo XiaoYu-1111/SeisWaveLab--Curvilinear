@@ -6,17 +6,25 @@
 #include <set>
 #include <stdexcept>
 namespace SeisWave::Ui {
+inline double themeContrast(ImVec4 a, ImVec4 b) {
+    const auto luminance = [](ImVec4 c) {
+        const auto linear = [](double v) { return v <= .04045 ? v/12.92 : std::pow((v+.055)/1.055, 2.4); };
+        return .2126*linear(c.x) + .7152*linear(c.y) + .0722*linear(c.z);
+    };
+    const auto x = luminance(a), y = luminance(b);
+    return (std::max(x,y)+.05)/(std::min(x,y)+.05);
+}
 inline void validateThemePreferences() {
+    const auto contrast = themeContrast;
     using namespace Seis3D::Curvilinear::Ui;
     const int original=themeIndex3D(),language=language3D(),finish=glassFinish3D();
     const int panel2=parameterDisplayMode(2),panel3=parameterDisplayMode(3);
+    const int originalDockFont = elasticDockFontOverride();
     const float strength=glassStrength3D(),font=interfaceFontSize();const bool motion=glassMotion3D();
     const auto folder=outputRoot()/"validation/themes";std::filesystem::create_directories(folder);
     const auto file=folder/"test-preferences.cfg";std::ofstream report(folder/"catalog.tsv");
     report<<"key\tname\ttext_contrast\tmuted_contrast\n";std::set<std::string> keys;
     const auto require=[](bool okay,const char* message){if(!okay)throw std::runtime_error(message);};
-    const auto luminance=[](ImVec4 c){const auto f=[](double v){return v<=.04045?v/12.92:std::pow((v+.055)/1.055,2.4);};return .2126*f(c.x)+.7152*f(c.y)+.0722*f(c.z);};
-    const auto contrast=[&](ImVec4 a,ImVec4 b){const auto x=luminance(a),y=luminance(b);return (std::max(x,y)+.05)/(std::min(x,y)+.05);};
     require(themeCount3D==12,"Expected twelve themes.");
     for(int i=0;i<themeCount3D;++i) {
         require(keys.insert(themeKey3D(i)).second&&findTheme3D(themeKey3D(i))==i,"Theme keys are not unique.");
@@ -40,6 +48,15 @@ inline void validateThemePreferences() {
     require(loadAppearancePreferences(file)&&themeIndex3D()==11,"Stable key did not override numeric theme.");
     {std::ofstream out(file);out<<"theme_key bad\ntheme 999\nfont nan\nparameters_3d 999\n";}
     require(loadAppearancePreferences(file)&&themeIndex3D()==11,"Malformed preferences changed the theme.");
+    setInterfaceFontSize(20);
+    setElasticDockFontOverride(27);
+    saveAppearancePreferences(file);
+    setElasticDockFontOverride(0);
+    require(loadAppearancePreferences(file) && elasticDockFontSize() == 27 && interfaceFontSize() == 20,
+            "Dock font preference did not survive a restart independently of global text");
+    {std::ofstream out(file);out<<"elastic_dock_font 99\n";}
+    require(loadAppearancePreferences(file) && elasticDockFontSize() == 27, "Invalid dock font accepted");
+    setElasticDockFontOverride(originalDockFont);
     applyTheme3D(original);setLanguage3D(language);setGlassFinish3D(finish);setGlassStrength3D(strength);setGlassMotion3D(motion);setInterfaceFontSize(font);
     setParameterDisplayMode(2,panel2);setParameterDisplayMode(3,panel3);
 }
