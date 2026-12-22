@@ -3348,12 +3348,12 @@ int runWorkbench2D(bool smoke, bool homeTest, bool imagingRouteTest, bool viscoe
                 throw std::runtime_error("N failed after parameter reset");
             if (frame == 74) {
                 const auto path = SeisWave::Ui::outputRoot() / "validation/two-d/ui-vz.sgy";
-                std::snprintf(app.segy.data(), app.segy.size(), "%s", path.string().c_str());
+                std::snprintf(app.segy.data(), app.segy.size(), "%s", Workbench::filePathText(path).c_str());
                 app.exportSegy();
-                std::snprintf(app.importPath.data(), app.importPath.size(), "%s", path.string().c_str());
+                std::snprintf(app.importPath.data(), app.importPath.size(), "%s", Workbench::filePathText(path).c_str());
                 app.importSegy();
                 if (!app.useImported || app.imported.traces.size() != app.simulation.receivers().size())
-                    throw std::runtime_error("2D SEG-Y UI round trip failed");
+                    throw std::runtime_error("2D SEG-Y UI round trip failed: " + app.error);
                 app.category = 4;
                 app.recordView.settings.style = 2;
             }
@@ -3407,7 +3407,7 @@ int runWorkbench2D(bool smoke, bool homeTest, bool imagingRouteTest, bool viscoe
                     std::ofstream out(path);
                     out << "x_m,elevation_m\n1000,200\n1200,203\n1400,200\n";
                 }
-                std::snprintf(app.surfacePath.data(), app.surfacePath.size(), "%s", path.string().c_str());
+                std::snprintf(app.surfacePath.data(), app.surfacePath.size(), "%s", Workbench::filePathText(path).c_str());
                 if (!app.loadTerrain() || !app.apply())
                     throw std::runtime_error(app.error);
                 app.openTerrain = true;

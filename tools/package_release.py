@@ -133,6 +133,7 @@ def stage(args, root: Path, version: str) -> None:
 
 解压整个文件夹到可写目录，双击 Start.cmd 或 {PRODUCT}.exe。
 Start-2D.cmd / Start-3D.cmd 直接进入相应工作区。
+SeisWaveLab_MASW.exe 用于面波批处理，需要先提供 userdata/surface_wave_masw/live_session.cfg 队列配置。日常模拟请启动主程序。
 
 - Windows x64，需显卡驱动支持 OpenGL 4.3。CPU 计算不要求 NVIDIA 显卡。
 - CUDA 加速需要兼容 NVIDIA 驱动及可用显存；无需安装 CUDA Toolkit。

@@ -28,9 +28,13 @@ std::string quote(const std::string &s) {
     for(char c:s) { if(c=='"'||c=='\\') out+='\\'; if(c=='\n')out+="\\n";else if(c=='\r')out+="\\r";else out+=c; }
     return out+'"';
 }
+std::string utf8Path(const std::filesystem::path &path) {
+    const auto bytes = path.u8string();
+    return {reinterpret_cast<const char *>(bytes.data()), bytes.size()};
+}
 void atomicText(const std::filesystem::path &path,const std::string &text) {
     auto pending=path; pending+=".pending";
-    std::ofstream out(pending);out<<text;out.close();check(bool(out),"Cannot save "+path.string());
+    std::ofstream out(pending);out<<text;out.close();if (!out) throw std::runtime_error("Cannot save " + utf8Path(path));
     SeisWave::replaceCompletedFile(pending,path);
 }
 bool safeName(const std::string &s) {
@@ -236,7 +240,7 @@ int main(int argc,char **argv) {
                     ImPlot::EndPlot();
                 }
             } else ImGui::TextUnformatted("正在准备模型与CUDA；数据将自动保存。");
-            ImGui::TextWrapped("输出：%s",session.root.string().c_str());
+            ImGui::TextWrapped("输出：%s",utf8Path(session.root).c_str());
             if(!session.error.empty())ImGui::TextWrapped("已暂停，错误：%s",session.error.c_str());
             if(session.finished)ImGui::TextUnformatted("本批验证数据已保存。尚需边界/频散/网格验收，再决定正式A/B分析。");
             ImGui::End();runtime.present();
